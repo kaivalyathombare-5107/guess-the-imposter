@@ -10,6 +10,8 @@
   <script src="/app.js" type="module"></script>
 </head>
 <body>
+  <div class="bg-orbs" aria-hidden="true"><span></span><span></span><span></span></div>
+  <canvas class="fx-canvas" id="fx-canvas" aria-hidden="true"></canvas>
   <header class="site-head">
     <div class="wrap nav">
       <a class="brand" href="/" aria-label="One Word Off home"><span class="brand-mark" aria-hidden="true"><i></i><b>?</b></span>ONE WORD<span class="brand-off">OFF</span></a>
@@ -24,7 +26,8 @@
         <p class="intro">Everyone gets a secret word. One person gets a different one. Trade clues, cast your vote, and see who can blend in.</p>
         <div class="facts"><span><b aria-hidden="true">◷</b> 5 rounds</span><span><b aria-hidden="true">♧</b> 3–64 players</span><span><b aria-hidden="true">▯</b> Play on your phone</span></div>
       </div>
-      <div class="illustration" aria-hidden="true">
+      <div class="illustration" data-tilt="7" aria-hidden="true">
+        <div class="illustration-glare"></div>
         <div class="illustration-tag"><i></i> SOFTWARE &amp; IT</div>
         <div class="orbit"></div><div class="orbit orbit-inner"></div>
         <span class="spark spark-a">✧</span><span class="spark spark-b">✦</span><span class="spark spark-c">+</span><span class="spark spark-d">·</span>
@@ -35,11 +38,11 @@
       </div>
     </section>
     <section class="entry" aria-label="Play">
-      <article class="entry-card host-card">
+      <article class="entry-card host-card" data-tilt="5">
         <div class="entry-title"><span class="entry-icon" aria-hidden="true">＋</span><div><h2>Create a room</h2><p>Pick a category and invite your team.</p></div></div>
         <button class="button primary" data-page="create">Create Room <span aria-hidden="true">→</span></button>
       </article>
-      <article class="entry-card join-card">
+      <article class="entry-card join-card" data-tilt="5">
         <div class="entry-title"><span class="entry-icon" aria-hidden="true">→</span><div><h2>Join a room</h2><p>Got a code? Take your seat.</p></div></div>
         <button class="button outline" data-page="join">Join Room <span aria-hidden="true">→</span></button>
       </article>

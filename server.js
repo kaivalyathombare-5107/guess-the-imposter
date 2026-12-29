@@ -7,6 +7,7 @@ const assets = new Map([
   ['/', ['text/html', 'index.html']],
   ['/style.css', ['text/css', 'style.css']],
   ['/app.js', ['text/javascript', 'app.js']],
+  ['/motion.js', ['text/javascript', 'motion.js']],
 ].map(([path, [type, file]]) => [path, [type, readFileSync(new URL('./public/' + file, import.meta.url))]]));
 const reads = new Set(['catalog', 'state']);
 const writes = new Set(['create', 'join', 'start', 'clue', 'vote', 'advance', 'rematch', 'leave']);

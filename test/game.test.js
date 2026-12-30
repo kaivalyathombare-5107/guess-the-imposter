@@ -1,7 +1,8 @@
+import net from 'node:net';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame, serializeRoom, deserializeRoom, roomTtlMs } from '../game.js';
-import { createMemoryStore, createUpstashStore } from '../store.js';
+import { createMemoryStore, createUpstashStore, createRedisStore } from '../store.js';
 
 function setup(mode, count) {
   let now = 1000;
@@ -301,5 +302,94 @@ test('upstash store sends atomic SET NX and Lua CAS commands with 2-hour TTL', a
   assert.equal(restored.players.length, 2);
   assert.equal(joined.state.players.length, 2);
 });
+
+test('redis:// store speaks RESP2 with AUTH, SET EX NX, GET, and Lua CAS EVAL', async () => {
+  const mem = new Map();
+  let authed = false;
+
+  const parseArray = buf => {
+    const firstEnd = buf.indexOf('\r\n');
+    if (firstEnd === -1) return null;
+    const count = Number(buf.toString('utf8', 1, firstEnd));
+    let cursor = firstEnd + 2;
+    const items = [];
+    for (let i = 0; i < count; i++) {
+      const lenEnd = buf.indexOf('\r\n', cursor);
+      if (lenEnd === -1) return null;
+      const len = Number(buf.toString('utf8', cursor + 1, lenEnd));
+      const start = lenEnd + 2;
+      if (start + len + 2 > buf.length) return null;
+      items.push(buf.toString('utf8', start, start + len));
+      cursor = start + len + 2;
+    }
+    return { items, next: cursor };
+  };
+
+  const server = net.createServer(socket => {
+    let buf = Buffer.alloc(0);
+    socket.on('data', chunk => {
+      buf = Buffer.concat([buf, chunk]);
+      while (true) {
+        const parsed = parseArray(buf);
+        if (!parsed) return;
+        buf = buf.subarray(parsed.next);
+        const [cmd, ...rest] = parsed.items;
+        const upper = cmd.toUpperCase();
+        if (upper === 'AUTH') {
+          authed = rest.at(-1) === 'secret';
+          socket.write(authed ? '+OK\r\n' : '-ERR invalid password\r\n');
+        } else if (!authed) {
+          socket.write('-NOAUTH Authentication required.\r\n');
+        } else if (upper === 'GET') {
+          const val = mem.get(rest[0]);
+          if (val === undefined) socket.write('$-1\r\n');
+          else {
+            const b = Buffer.from(val, 'utf8');
+            socket.write(`$${b.length}\r\n`);
+            socket.write(b);
+            socket.write('\r\n');
+          }
+        } else if (upper === 'SET') {
+          if (rest.includes('NX') && mem.has(rest[0])) socket.write('$-1\r\n');
+          else { mem.set(rest[0], rest[1]); socket.write('+OK\r\n'); }
+        } else if (upper === 'EVAL') {
+          const key = rest[2];
+          const expectedVer = rest[3];
+          const cur = mem.get(key);
+          if (rest[0].includes('DEL')) {
+            if (!cur) socket.write(':1\r\n');
+            else if (cur.split('\n')[0] !== expectedVer) socket.write(':0\r\n');
+            else { mem.delete(key); socket.write(':1\r\n'); }
+          } else if (!cur || cur.split('\n')[0] !== expectedVer) {
+            socket.write(':0\r\n');
+          } else {
+            mem.set(key, rest[4]);
+            socket.write(':1\r\n');
+          }
+        } else {
+          socket.write('-ERR unknown command\r\n');
+        }
+      }
+    });
+  });
+
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address();
+    const store = createRedisStore({ url: `redis://default:secret@127.0.0.1:${port}`, ttlMs: roomTtlMs });
+    const instA = createGame(Date.now, store);
+    const instB = createGame(Date.now, store);
+
+    const created = await instA.handleAsync('create', { name: 'Zoë 🎮', pack: 'movies', mode: 'quick' });
+    const joined = await instB.handleAsync('join', { code: created.state.code, name: 'Kai' });
+    const check = await instA.handleAsync('state', {}, { code: created.state.code, token: created.token });
+    assert.equal(check.players.length, 2);
+    assert.equal(check.players[0].name, 'Zoë 🎮');
+    assert.equal(joined.state.players[1].name, 'Kai');
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 
 

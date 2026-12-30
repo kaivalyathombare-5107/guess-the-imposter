@@ -477,7 +477,7 @@ export function createGame(clock = Date.now, store = null) {
   function handle(action, data = {}, session = {}) {
     const now = clock();
     if (action === 'catalog') return {
-      modes, packs: [...packs.values()].map(({ id, name, icon }) => ({ id, name, icon })),
+      modes, packs: [...packs.values()].map(({ id, name, icon, group }) => ({ id, name, icon, group })),
     };
     if (action === 'create') {
       const name = clean(data.name, 24, 'Enter a name of 1–24 characters.');
@@ -516,7 +516,7 @@ export function createGame(clock = Date.now, store = null) {
     if (!store) return handle(action, data, session);
     const now = clock();
     if (action === 'catalog') return {
-      modes, packs: [...packs.values()].map(({ id, name, icon }) => ({ id, name, icon })),
+      modes, packs: [...packs.values()].map(({ id, name, icon, group }) => ({ id, name, icon, group })),
     };
     if (action === 'create') {
       const name = clean(data.name, 24, 'Enter a name of 1–24 characters.');

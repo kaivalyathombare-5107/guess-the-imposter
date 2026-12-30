@@ -2,13 +2,13 @@
 
 ![Three secret cards fan out. Two say BRANCH. The third flips over to reveal FORK.](docs/card-reveal.gif)
 
-Your clue is **“split.”** Sam writes **“merge.”** Jo writes **“copy.”** You all sound like you work in software. But did you all get the same word?
+Your word is **idli**. Sam says **“steamed.”** Jo says **“crispy.”** Did someone get dosa instead?
 
-**One Word Off** is a social deduction game for **3–64 coworkers**. Each person plays on their phone, with a browser and a display name. Pick a pack your team knows well enough to bluff about.
+**One Word Off** is a social deduction game for **3–64 players**. Each person plays on their phone, with a browser and a display name. Choose from everyday themes with familiar Indian English words or play with a work theme.
 
 ## Pull up a seat
 
-1. One player chooses **Create Room**, picks a profession or topic, and selects a game mode.
+1. One player chooses **Create Room**, picks a word theme, and selects a game mode.
 2. Everyone else opens the invite link or chooses **Join Room** and enters the twelve-character room code.
 3. Once enough players have joined, anyone in the room can tap **Start game**. Keep your phone to yourself for the reveal.
 
@@ -59,7 +59,7 @@ For remote teams, run one Node.js instance at a shared HTTPS address. The server
 
 ## Inside the deck
 
-- [Word packs](packs.js) holds the eight themed packs and their word pairs.
+- [Word packs](packs.js) holds the themed packs and their word pairs.
 - [Game rules](game.js) handles private words, locked votes, scoring, and tournament progression.
 - [Browser client](public/app.js) and [styles](public/style.css) run the mobile screens, card reveals, and reduced-motion support.
 - [Game tests](test/game.test.js) cover the three-player minimum, five-round matches, ties, private submissions, and tournament finals. Run them with `npm test`.

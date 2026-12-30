@@ -107,7 +107,10 @@ function shell(title, caption, body, kicker, back = false) {
 }
 
 function packOptions(selected) {
-  return catalog.packs.map(p => `<option value="${p.id}" ${p.id === selected ? 'selected' : ''}>${html(p.name)}</option>`).join('');
+  const options = packs => packs.map(p =>
+    `<option value="${html(p.id)}" ${p.id === selected ? 'selected' : ''}>${html(p.name)}</option>`).join('');
+  return `<optgroup label="Everyday themes">${options(catalog.packs.filter(p => p.group !== 'work'))}</optgroup>
+    <optgroup label="Work themes">${options(catalog.packs.filter(p => p.group === 'work'))}</optgroup>`;
 }
 
 function inviteScreen() {
@@ -162,7 +165,7 @@ function entryForm() {
     create ? 'Choose what your team will play.' : 'Enter the twelve-character code from your host.',
     `<form class="surface room-entry-form" data-form="${page}">
       <label class="field">Your name<input name="name" required maxlength="24" autocomplete="nickname" placeholder="e.g. Sam"></label>
-      ${create ? `<label class="field">Profession or topic<select name="pack">${packOptions('software')}</select></label>
+      ${create ? `<label class="field">Word theme<select name="pack">${packOptions('everyday')}</select></label>
       <label class="field">Game mode<select name="mode">${Object.entries(catalog.modes).map(([id, mode]) =>
         `<option value="${html(id)}">${html(mode.name)} · ${mode.min}–${mode.max} players</option>`).join('')}</select></label>` :
       `<label class="field">Room code<input class="code-field" name="code" required minlength="12" maxlength="12" value="${html(invite)}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD1234EFGH"></label>`}

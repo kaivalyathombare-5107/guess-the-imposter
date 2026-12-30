@@ -1,7 +1,7 @@
 import net from 'node:net';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame, serializeRoom, deserializeRoom, revealDurationMs, roomTtlMs } from '../game.js';
+import { createGame, serializeRoom, deserializeRoom, playerTimeoutMs, revealDurationMs, roomTtlMs } from '../game.js';
 import { createMemoryStore, createUpstashStore, createRedisStore } from '../store.js';
 
 function setup(mode, count) {
@@ -258,7 +258,7 @@ for (const [count, finalSize] of [[9, 4], [64, 8]]) {
   });
 }
 
-test('rooms use unique 12-character codes and expire after two hours of inactivity', () => {
+test('rooms use unique 12-character codes and close when the last seat expires', () => {
   const codes = new Set();
   for (let i = 0; i < 20; i++) {
     const room = setup('quick', 1);
@@ -267,10 +267,57 @@ test('rooms use unique 12-character codes and expire after two hours of inactivi
     codes.add(room.code);
   }
   const room = setup('quick', 1);
-  room.time(2 * 60 * 60 * 1000);
-  assert.equal(room.state(room.seats[0]).code, room.code);
-  room.time(2 * 60 * 60 * 1000 + 1);
+  room.time(playerTimeoutMs);
   assert.throws(() => room.state(room.seats[0]), { status: 404 });
+  assert.throws(() => room.game.handle('preview', { code: room.code }), { status: 404 });
+});
+
+test('departures clear affected votes, replace the table lead and skip a round without its imposter', () => {
+  const room = setup('quick', 5);
+  const [host] = room.seats;
+  room.action(host, 'start');
+  const views = room.seats.map(room.state);
+  const imposter = views.findIndex(view => views.filter(other => other.round.word === view.round.word).length === 1);
+  const departing = room.seats.findIndex((_, index) => index !== 0 && index !== imposter);
+  room.action(host, 'advance');
+  room.action(host, 'advance');
+  room.action(host, 'vote', { target: views[departing].me });
+  room.action(room.seats[departing], 'leave');
+  const afterLeave = room.state(host);
+  assert.equal(afterLeave.round.vote, null);
+  assert.equal(afterLeave.round.clues.length, 4);
+  assert.throws(() => room.state(room.seats[departing]), { status: 404 });
+  room.action(room.seats[imposter], 'leave');
+  const remaining = room.seats.filter((_, index) => index !== imposter && index !== departing);
+  const next = room.state(remaining[0]);
+  assert.equal(next.round.number, 2);
+  assert.ok(next.leaderboard.every(player => player.score === 0));
+  const lead = tableLead(room, remaining);
+  room.action(lead, 'leave');
+  const newLead = tableLead(room, remaining.filter(seat => seat !== lead));
+  assert.ok(newLead);
+  assert.equal(room.action(newLead, 'advance').round.phase, 'discussion');
+});
+
+test('presence updates keep connected players and remove a disconnected host across server instances', async () => {
+  let now = 1000;
+  const store = createMemoryStore({ ttlMs: roomTtlMs, clock: () => now });
+  const first = createGame(() => now, store);
+  const second = createGame(() => now, store);
+  const created = await first.handleAsync('create', { name: 'Host', pack: 'software', mode: 'quick' });
+  const code = created.state.code;
+  const guest = await second.handleAsync('join', { code, name: 'Guest' });
+  const host = { code, token: created.token };
+  const seat = { code, token: guest.token };
+  now += playerTimeoutMs / 2;
+  assert.equal((await first.handleAsync('state', {}, seat)).players.length, 2);
+  now += playerTimeoutMs / 2;
+  const current = await second.handleAsync('state', {}, seat);
+  assert.equal(current.players.length, 1);
+  assert.equal(current.host, true);
+  await assert.rejects(first.handleAsync('state', {}, host), { status: 404 });
+  await second.handleAsync('leave', {}, seat);
+  assert.equal(await store.get(code), null);
 });
 
 test('shared store persists rooms across separate game instances and retries concurrent writes', async () => {

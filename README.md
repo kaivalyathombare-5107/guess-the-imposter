@@ -14,6 +14,8 @@ Your clue is **“split.”** Sam writes **“merge.”** Jo writes **“copy.�
 
 Players can join an active room if there’s space. They can use room chat right away and join the next round when a table has a seat. During the tournament final or when no table can take another player, they can chat and wait for the next game.
 
+Players leave immediately when they exit. A seat is also freed after about two minutes without a connection. If the table lead leaves, another player takes over. If the imposter leaves before results, the game skips that round without awarding points.
+
 | Mode | Players | What you play |
 | --- | ---: | --- |
 | Quick Game | 3–8 | One table, five rounds, one leaderboard. |

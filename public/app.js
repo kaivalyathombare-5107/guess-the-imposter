@@ -297,7 +297,7 @@ function revealPhase(round) {
     const isImp = p.id === result.imposter;
     return `<li><div class="vote-row-top"><strong>${playerName(p.id)}${isImp ? ' · Imposter' : ''}</strong><span class="list-end">${tally} ${tally === 1 ? 'vote' : 'votes'}</span></div><div class="vote-bar${isImp ? ' is-imposter' : ''}"><span style="--pct:${pct}"></span></div></li>`;
   }).join('');
-  return `<section class="surface"><h2>${playerName(result.imposter)} had the odd word.</h2>
+  return `<section class="surface"><h2>${playerName(result.imposter) || 'A player who left'} had the odd word.</h2>
     <p class="caption">${result.caught ? 'Every other player earns 20 points.' : 'The imposter earns 60 points.'}</p>
     <div class="result-words"><div data-touch-card="8"><span class="meta">COMMON WORD</span><strong>${html(result.common)}</strong></div>
     <div data-touch-card="8"><span class="meta">ODD WORD</span><strong>${html(result.odd)}</strong></div></div>
@@ -499,12 +499,21 @@ function render(enteredRoom = false) {
   if (state) {
     const round = state.round;
     const key = JSON.stringify([state.phase, state.stage, roundKey(), round?.phase, round?.submitted,
-      round?.vote, state.host, state.pack, state.waitingForRound, state.phase === 'lobby' ? state.players : null, revealed]);
+      round?.vote, state.host, state.tableLead, state.pack, state.waitingForRound,
+      state.leaderboard?.map(player => player.id), state.finalLeaderboard?.map(player => player.id),
+      state.phase === 'lobby' ? state.players : null, revealed]);
     if (key !== rendered) {
       const currentRoundKey = roundKey();
       if (revealed !== currentRoundKey) cardOpen = false;
-      app.innerHTML = state.phase === 'lobby' ? lobby(enteredRoom) : state.phase === 'finished' ? finished() : activeGame();
       const scene = [currentRoundKey, state.phase, round?.phase].join('/');
+      const clueInput = scene === motionScene ? app.querySelector('[name="clue"]') : null;
+      const hadFocus = clueInput && document.activeElement === clueInput;
+      app.innerHTML = state.phase === 'lobby' ? lobby(enteredRoom) : state.phase === 'finished' ? finished() : activeGame();
+      const nextClueInput = clueInput && app.querySelector('[name="clue"]');
+      if (nextClueInput) {
+        nextClueInput.value = clueInput.value;
+        if (hadFocus) nextClueInput.focus({ preventScroll: true });
+      }
       if (scene !== motionScene) app.querySelector('.play-shell').classList.add('scene-enter');
       motionScene = scene;
       rendered = key;
@@ -575,6 +584,7 @@ async function poll() {
   } catch (error) {
     if (controller.signal.reason?.name === 'AbortError') return;
     if (error.status === 404) {
+      invite = seat.code;
       remember(null);
       state = null;
       chat.update(null);

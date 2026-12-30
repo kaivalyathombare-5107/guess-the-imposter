@@ -6,6 +6,7 @@ export const roundsPerStage = 5;
 export const revealDurationMs = 5000;
 export const roomCodeLength = 12;
 export const roomTtlMs = 2 * 60 * 60 * 1000;
+export const playerTimeoutMs = 2 * 60 * 1000;
 export const modes = {
   quick: { name: 'Quick Game', min: 3, max: 8 },
   tournament: { name: 'Office Tournament', min: 9, max: 64 },
@@ -84,21 +85,26 @@ function reveal(table, now) {
   Object.assign(round, { phase: 'reveal', caught, counts, awards, advanceAt: now + revealDurationMs });
 }
 
-function finishRound(room, table) {
+function finishRound(table) {
   const round = table.round;
-  if (round.number < roundsPerStage) {
+  if (round.number < roundsPerStage && table.players.length + (table.waiting?.length ?? 0) >= 2) {
     openRound(table);
     return;
   }
   round.phase = 'done';
-  if (!room.tables.every(table => table.round.phase === 'done')) return;
-  if (room.stage !== 'qualifier') {
+}
+
+function completeStage(room) {
+  if (room.phase !== 'active' || !room.tables.every(table => table.round.phase === 'done')) return;
+  const seats = room.tables.length <= 3 ? 2 : 1;
+  const advancing = room.stage === 'qualifier'
+    ? room.tables.flatMap(table => ranking(table).slice(0, seats).map(p => p.id))
+    : [];
+  if (advancing.length < 2) {
     room.phase = 'finished';
     delete room.chat;
     return;
   }
-  const seats = room.tables.length <= 3 ? 2 : 1;
-  const advancing = room.tables.flatMap(table => ranking(table).slice(0, seats).map(p => p.id));
   room.qualifiers = room.tables;
   room.finalists = new Set(advancing);
   openStage(room, 'final', [room.players.filter(p => room.finalists.has(p.id))]);
@@ -114,13 +120,54 @@ function advanceExpiredRounds(room, now) {
       // Rooms saved before the countdown was added still get a full reveal.
       round.advanceAt = now + revealDurationMs;
     } else if (round.advanceAt <= now) {
-      finishRound(room, table);
+      finishRound(table);
     } else {
       continue;
     }
     changed = true;
   }
+  if (changed) completeStage(room);
   return changed;
+}
+
+function removePlayers(room, removed) {
+  const ids = new Set([...removed].map(player => player.id));
+  room.players = room.players.filter(player => !removed.has(player));
+  for (const table of [...room.tables, ...room.qualifiers]) {
+    if (table.waiting) table.waiting = table.waiting.filter(player => !removed.has(player));
+    if (!table.players.some(player => removed.has(player))) continue;
+    table.players = table.players.filter(player => !removed.has(player));
+    table.rotation = table.rotation.filter(player => !removed.has(player));
+    if (removed.has(table.lead)) table.lead = table.players[0];
+    const round = table.round;
+    for (const player of removed) {
+      table.scores.delete(player.id);
+      round.clues.delete(player.id);
+      round.counts?.delete(player.id);
+      round.awards?.delete(player.id);
+    }
+    for (const [voter, target] of round.votes) {
+      if (ids.has(voter) || ids.has(target)) round.votes.delete(voter);
+    }
+    if (room.phase === 'active' && round.phase !== 'done' &&
+        (table.players.length < 2 || round.phase !== 'reveal' && ids.has(round.imposter))) {
+      finishRound(table);
+    }
+  }
+  for (const id of ids) room.finalists?.delete(id);
+  completeStage(room);
+}
+
+function maintainRoom(room, now) {
+  let initialized = false;
+  for (const player of room.players) {
+    if (player.lastSeen !== undefined) continue;
+    player.lastSeen = now;
+    initialized = true;
+  }
+  const absent = room.players.filter(player => now - player.lastSeen >= playerTimeoutMs);
+  if (absent.length) removePlayers(room, new Set(absent));
+  return advanceExpiredRounds(room, now) || absent.length > 0 || initialized;
 }
 
 function roundView(table, player, now) {
@@ -218,7 +265,7 @@ export function serializeRoom(room) {
     phase: room.phase,
     match: room.match,
     touched: room.touched,
-    players: room.players.map(({ id, token, name }) => ({ id, token, name })),
+    players: room.players.map(({ id, token, name, lastSeen }) => ({ id, token, name, lastSeen })),
     tables: room.tables.map(serializeTable),
     qualifiers: room.qualifiers.map(serializeTable),
   };
@@ -230,7 +277,7 @@ export function serializeRoom(room) {
 }
 
 export function deserializeRoom(data) {
-  const players = (data.players || []).map(({ id, token, name }) => ({ id, token, name }));
+  const players = (data.players || []).map(({ id, token, name, lastSeen }) => ({ id, token, name, lastSeen }));
   const playerById = new Map(players.map(p => [p.id, p]));
   const room = {
     code: data.code,
@@ -254,7 +301,7 @@ function generateCode() {
   return Array.from({ length: roomCodeLength }, () => alphabet[randomInt(alphabet.length)]).join('');
 }
 
-const TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+const PRESENCE_INTERVAL_MS = 20 * 1000;
 const MAX_CAS_RETRIES = 6;
 
 export function createGame(clock = Date.now, store = null) {
@@ -265,7 +312,7 @@ export function createGame(clock = Date.now, store = null) {
   }
 
   function add(room, name, now) {
-    const player = { id: randomUUID(), token: randomUUID(), name };
+    const player = { id: randomUUID(), token: randomUUID(), name, lastSeen: now };
     room.players.push(player);
     if (room.phase === 'active' && room.stage !== 'final') {
       const tableSize = table => table.players.length + (table.waiting?.length ?? 0);
@@ -286,7 +333,7 @@ export function createGame(clock = Date.now, store = null) {
     };
     const table = room.tables.find(t => t.players.includes(player));
     if (table) Object.assign(state, {
-      table: table.number, tableLead: table.lead.id, tableCount: room.tables.length, round: roundView(table, player, now), leaderboard: ranking(table),
+      table: table.number, tableLead: table.lead?.id, tableCount: room.tables.length, round: roundView(table, player, now), leaderboard: ranking(table),
     });
     if (!table) {
       const qualifier = room.qualifiers.find(t => t.players.includes(player));
@@ -295,7 +342,10 @@ export function createGame(clock = Date.now, store = null) {
         state.leaderboard = ranking(qualifier);
       }
       if (room.tables.some(t => t.waiting?.includes(player))) state.waitingForRound = true;
-      if (room.phase === 'finished') state.finalLeaderboard = ranking(room.tables[0]);
+      if (room.phase === 'finished') {
+        const finalTable = room.tables.find(t => t.players.length);
+        state.finalLeaderboard = finalTable ? ranking(finalTable) : [];
+      }
     }
     if (feed && room.phase === 'active') {
       const cursor = feed.chatMatch === room.match && Number.isSafeInteger(feed.chatAfter) && feed.chatAfter >= 0
@@ -331,7 +381,6 @@ export function createGame(clock = Date.now, store = null) {
   function applyJoin(room, data, now) {
     const name = clean(data.name, 24, 'Enter a name of 1–24 characters.');
     if (!room) fail(404, 'Room not found. Check the code and try again.');
-    advanceExpiredRounds(room, now);
     if (room.phase === 'finished') fail(409, 'This game has ended. Ask the host to open a rematch.');
     if (room.players.length >= modes[room.mode].max) fail(409, 'This room is full.');
     return add(room, name, now);
@@ -363,20 +412,12 @@ export function createGame(clock = Date.now, store = null) {
 
   function applyMemberAction(room, action, data, player, now) {
     room.touched = now;
+    player.lastSeen = now;
     if (action === 'chat') return sendChat(room, data, player, now);
 
     if (action === 'leave') {
-      let deleted = false;
-      const playing = room.phase === 'active' && (room.tables.some(t => t.players.includes(player)) ||
-        room.qualifiers.some(t => t.players.includes(player)));
-      if (!playing) {
-        for (const table of room.tables) {
-          if (table.waiting) table.waiting = table.waiting.filter(p => p !== player);
-        }
-        room.players = room.players.filter(p => p !== player);
-        if (!room.players.length) deleted = true;
-      }
-      return { result: {}, deleted };
+      removePlayers(room, new Set([player]));
+      return { result: {}, deleted: !room.players.length };
     }
 
     if (action === 'start' || action === 'rematch') {
@@ -438,7 +479,6 @@ export function createGame(clock = Date.now, store = null) {
     if (action === 'catalog') return {
       modes, packs: [...packs.values()].map(({ id, name, icon }) => ({ id, name, icon })),
     };
-    if (action === 'preview') return previewPayload(locate(data.code));
     if (action === 'create') {
       const name = clean(data.name, 24, 'Enter a name of 1–24 characters.');
       if (rooms.size >= 500) fail(503, 'All rooms are in use. Try again later.');
@@ -449,13 +489,22 @@ export function createGame(clock = Date.now, store = null) {
       rooms.set(code, room);
       return add(room, name, now);
     }
-    if (action === 'join') return applyJoin(locate(data.code), data, now);
-
-    const room = locate(session.code);
+    const publicRoom = action === 'join' || action === 'preview';
+    let room = locate(publicRoom ? data.code : session.code);
+    if (!publicRoom) requirePlayer(room, session);
+    if (room) {
+      maintainRoom(room, now);
+      if (!room.players.length) {
+        rooms.delete(room.code);
+        room = null;
+      }
+    }
+    if (action === 'preview') return previewPayload(room);
+    if (action === 'join') return applyJoin(room, data, now);
     const player = requirePlayer(room, session);
-    advanceExpiredRounds(room, now);
     if (action === 'state') {
       room.touched = now;
+      player.lastSeen = now;
       return view(room, player, now, data);
     }
     const { result, deleted } = applyMemberAction(room, action, data, player, now);
@@ -469,10 +518,6 @@ export function createGame(clock = Date.now, store = null) {
     if (action === 'catalog') return {
       modes, packs: [...packs.values()].map(({ id, name, icon }) => ({ id, name, icon })),
     };
-    if (action === 'preview') {
-      const entry = await store.get(data.code);
-      return previewPayload(entry ? deserializeRoom(entry.data) : null);
-    }
     if (action === 'create') {
       const name = clean(data.name, 24, 'Enter a name of 1–24 characters.');
       const settings = configure(data);
@@ -484,25 +529,33 @@ export function createGame(clock = Date.now, store = null) {
       }
       fail(503, 'Could not allocate a unique room code. Try again.');
     }
-    const roomCode = action === 'join' ? data.code : session.code;
+    const publicRoom = action === 'join' || action === 'preview';
+    const roomCode = publicRoom ? data.code : session.code;
     for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
       const entry = await store.get(roomCode);
-      const room = entry ? deserializeRoom(entry.data) : null;
+      let room = entry ? deserializeRoom(entry.data) : null;
+      let version = entry?.version;
+      if (!publicRoom) requirePlayer(room, session);
+      if (room && maintainRoom(room, now)) {
+        const deleted = !room.players.length;
+        const committed = deleted
+          ? await store.remove(room.code, version)
+          : await store.replace(room.code, version, serializeRoom(room));
+        if (!committed) continue;
+        if (deleted) room = null;
+        version++;
+      }
+      if (action === 'preview') return previewPayload(room);
       if (action === 'join') {
         const result = applyJoin(room, data, now);
-        if (await store.replace(room.code, entry.version, serializeRoom(room))) return result;
+        if (await store.replace(room.code, version, serializeRoom(room))) return result;
       } else {
         const player = requirePlayer(room, session);
-        let version = entry.version;
-        if (advanceExpiredRounds(room, now)) {
-          room.touched = now;
-          if (!await store.replace(room.code, version, serializeRoom(room))) continue;
-          version++;
-        }
         if (action === 'state') {
-          if (now - room.touched >= TOUCH_INTERVAL_MS) {
+          if (now - player.lastSeen >= PRESENCE_INTERVAL_MS) {
             room.touched = now;
-            await store.replace(room.code, version, serializeRoom(room)).catch(() => {});
+            player.lastSeen = now;
+            if (!await store.replace(room.code, version, serializeRoom(room))) continue;
           }
           return view(room, player, now, data);
         }
@@ -529,7 +582,10 @@ export function createGame(clock = Date.now, store = null) {
     for (const room of rooms.values()) {
       if (now - room.touched > roomTtlMs) {
         rooms.delete(room.code);
-      } else advanceExpiredRounds(room, now);
+      } else {
+        maintainRoom(room, now);
+        if (!room.players.length) rooms.delete(room.code);
+      }
     }
   }
 

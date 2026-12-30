@@ -32,6 +32,7 @@ let revealed = '';
 let cardOpen = false;
 let fxScene = '';
 let prevSnapshot = null;
+let exitArmTimer;
 
 const symbols = { create: '+', join: '→' };
 const FAST_POLL_MS = 250;
@@ -308,12 +309,16 @@ function roundPips(current) {
   }).join('');
 }
 
+function exitControl() {
+  return '<button class="ghost exit-button" type="button" data-action="exit-confirm">Exit game</button>';
+}
+
 function activeGame() {
   if (!state.round) return shell('Your qualifier is complete', 'Watch for the office final results.',
-    board('Your table leaderboard', state.leaderboard), 'OFFICE TOURNAMENT');
+    `${board('Your table leaderboard', state.leaderboard)}<div class="game-exit-row">${exitControl()}</div>`, 'OFFICE TOURNAMENT');
   const round = state.round;
   if (round.phase === 'done') return shell('Table results', 'Waiting for the other tables to finish.',
-    board('Your table leaderboard', state.leaderboard), stageName());
+    `${board('Your table leaderboard', state.leaderboard)}<div class="game-exit-row">${exitControl()}</div>`, stageName());
   const screens = {
     clue: ['Drop a clue', 'Give a hint without giving away your word.', cluePhase],
     discussion: ['Discuss the clues', 'Open room chat to compare clues before voting.', discussionPhase],
@@ -336,7 +341,7 @@ function activeGame() {
     `<div class="surface round-status-wrap"><div class="round-status"><span class="meta">ROUND ${round.number} / 5<span class="round-pips">${roundPips(round.number)}</span></span>
       ${showProgress ? '<span class="caption" id="submission-count"></span>' : countdown}</div>
       ${showProgress ? '<div class="progress-track" aria-hidden="true"><div class="progress-fill" id="submission-bar"></div></div>' : ''}</div>
-    ${content(round)}${control || ''}`, `${stageName()} · ${packName()}`);
+    ${content(round)}${control || ''}<div class="game-exit-row">${exitControl()}</div>`, `${stageName()} · ${packName()}`);
 }
 
 function errorMessage(message) {
@@ -581,6 +586,23 @@ async function poll() {
   }
 }
 
+function clearRoomState() {
+  window.clearTimeout(exitArmTimer);
+  remember(null);
+  state = null;
+  countdownEnd = 0;
+  updateCountdown();
+  chat.update(null);
+  dismissTransition();
+  prevSnapshot = null;
+  invite = '';
+  invitePreview = null;
+  inviteError = '';
+  page = 'home';
+  history.replaceState(null, '', '/');
+  render();
+}
+
 async function act(action, data = {}, control) {
   if (busy) return;
   busy = true;
@@ -629,18 +651,7 @@ async function act(action, data = {}, control) {
       }
       accept(next.state, true);
     } else if (action === 'leave') {
-      remember(null);
-      state = null;
-      chat.update(null);
-      updateCountdown();
-      dismissTransition();
-      prevSnapshot = null;
-      invite = '';
-      invitePreview = null;
-      inviteError = '';
-      page = 'home';
-      history.replaceState(null, '', '/');
-      render();
+      clearRoomState();
     } else {
       if (action === 'clue') {
         burstFromElement(control, { count: 22, colors: ['#e3fa9f', '#9aebc9', '#f8f5ff'], speed: 220, gravity: 240, shapes: ['star', 'dot'] });
@@ -650,6 +661,10 @@ async function act(action, data = {}, control) {
       accept(next);
     }
   } catch (error) {
+    if (action === 'leave') {
+      clearRoomState();
+      return;
+    }
     errorMessage(error.status ? error.message : 'Could not reach the game. Try again.');
   } finally {
     if (control?.isConnected) control.disabled = false;
@@ -741,6 +756,23 @@ app.addEventListener('click', async event => {
         errorMessage('Link copied to clipboard.');
       }
     }
+  } else if (action === 'exit-confirm') {
+    if (control.dataset.armed === 'true') {
+      window.clearTimeout(exitArmTimer);
+      void act('leave', {}, control);
+      return;
+    }
+    window.clearTimeout(exitArmTimer);
+    control.dataset.armed = 'true';
+    control.classList.add('is-armed');
+    control.textContent = 'Tap again to exit';
+    exitArmTimer = window.setTimeout(() => {
+      if (control.isConnected) {
+        delete control.dataset.armed;
+        control.classList.remove('is-armed');
+        control.textContent = 'Exit game';
+      }
+    }, 3500);
   } else {
     void act(action, action === 'vote' ? { target: control.dataset.target } : {}, control);
   }

@@ -59,8 +59,7 @@ function groupRound(room, seats, plan) {
 
 test('quick game scores a capture for all non-imposters and ranks the full field after five rounds', () => {
   const room = setup('quick', 4);
-  assert.throws(() => room.action(room.seats[1], 'start', {}), { status: 403 });
-  room.action(room.seats[0], 'start', {});
+  assert.equal(room.action(room.seats[1], 'start', {}).phase, 'active');
   assert.throws(() => room.game.handle('join', { code: room.code, name: 'Late' }), { status: 409 });
   const oddCounts = new Map();
   const expected = new Map();
@@ -88,6 +87,7 @@ test('quick game scores a capture for all non-imposters and ranks the full field
   assert.equal(final.phase, 'finished');
   assert.deepEqual(final.leaderboard.map(p => [p.rank, p.score]), [[1, 80], [1, 80], [1, 80], [4, 60]]);
   for (const p of final.leaderboard) assert.equal(p.score, expected.get(p.id));
+  assert.throws(() => room.action(room.seats[1], 'rematch', { pack: 'food' }), { status: 403 });
   const lobby = room.action(room.seats[0], 'rematch', { pack: 'food' });
   assert.equal(lobby.phase, 'lobby');
   assert.equal(lobby.pack, 'food');
@@ -97,7 +97,7 @@ test('quick game scores a capture for all non-imposters and ranks the full field
 test('a quick game requires three seats and completes five rounds at the minimum', () => {
   const room = setup('quick', 2);
   const [host, guest] = room.seats;
-  assert.throws(() => room.action(host, 'start', {}), { status: 409 });
+  assert.throws(() => room.action(guest, 'start', {}), { status: 409 });
   const { token } = room.game.handle('join', { code: room.code, name: 'Third player' });
   room.seats.push({ code: room.code, token });
   room.action(host, 'start', {});
@@ -259,10 +259,16 @@ test('shared store persists rooms across separate game instances and retries con
   assert.equal(preview.playerCount, 4);
   assert.equal(preview.open, true);
 
-  // Start on instance B, read and submit clues concurrently across A and B.
-  await instanceB.handleAsync('start', {}, seats[0]);
+  // Two guests try to start at once. The room should only start once.
+  const starts = await Promise.allSettled([
+    instanceA.handleAsync('start', {}, seats[1]),
+    instanceB.handleAsync('start', {}, seats[2]),
+  ]);
+  assert.equal(starts.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(starts.find(result => result.status === 'rejected').reason.status, 409);
   const snapshots = await Promise.all(seats.map((seat, i) =>
     (i % 2 === 0 ? instanceA : instanceB).handleAsync('state', {}, seat)));
+  assert.ok(snapshots.every(state => state.match === 1));
   await Promise.all(snapshots.map((s, i) =>
     (i % 2 === 0 ? instanceB : instanceA).handleAsync('clue', {
       stage: s.stage, match: s.match, round: s.round.number, phase: 'clue', clue: 'Hint ' + i,

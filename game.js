@@ -354,8 +354,8 @@ export function createGame(clock = Date.now, store = null) {
     }
 
     if (action === 'start' || action === 'rematch') {
-      if (room.players[0] !== player) fail(403, 'Only the host can do that.');
       if (action === 'rematch') {
+        if (room.players[0] !== player) fail(403, 'Only the host can open a rematch.');
         if (room.phase !== 'finished') fail(409, 'Finish this game to play again.');
         if (!packs.has(data.pack)) fail(400, 'Choose a category.');
         room.pack = data.pack;

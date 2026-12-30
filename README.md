@@ -10,7 +10,7 @@ Your clue is **“split.”** Sam writes **“merge.”** Jo writes **“copy.�
 
 1. One player chooses **Create Room**, picks a profession or topic, and selects a game mode.
 2. Everyone else opens the invite link or chooses **Join Room** and enters the twelve-character room code.
-3. Once the team is in, the host taps **Start game**. Keep your phone to yourself for the reveal.
+3. Once enough players have joined, anyone in the room can tap **Start game**. Keep your phone to yourself for the reveal.
 
 | Mode | Players | What you play |
 | --- | ---: | --- |

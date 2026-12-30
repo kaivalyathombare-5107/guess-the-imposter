@@ -16,7 +16,7 @@ const staticEntries = new Map([
 ]);
 const assetCache = new Map();
 const reads = new Set(['catalog', 'state']);
-const writes = new Set(['create', 'join', 'start', 'clue', 'vote', 'advance', 'rematch', 'leave', 'chat']);
+const writes = new Set(['create', 'join', 'start', 'clue', 'vote', 'advance', 'rematch', 'leave', 'chat', 'remove']);
 
 function loadAsset(path) {
   if (!staticEntries.has(path)) return null;
@@ -122,8 +122,18 @@ export async function handleRequest(req, res) {
       return json(res, 200, await game.handleAsync('preview', { code: url.searchParams.get('code') || '' }));
     }
     if (req.method === 'GET' && reads.has(action)) {
-      const feed = { chatMatch: Number(url.searchParams.get('chatMatch')), chatAfter: Number(url.searchParams.get('chatAfter')) };
-      return json(res, 200, await game.handleAsync(action, feed, { code: headers['x-room'], token: headers['x-seat'] }));
+      const feed = {
+        chatMatch: Number(url.searchParams.get('chatMatch')),
+        chatAfter: Number(url.searchParams.get('chatAfter')),
+        chatLimit: Number(url.searchParams.get('chatLimit')),
+        revision: Number(url.searchParams.get('revision') ?? NaN),
+      };
+      const payload = await game.handleAsync(action, feed, { code: headers['x-room'], token: headers['x-seat'] });
+      if (payload.unchanged && !payload.chat) {
+        res.writeHead(204, { 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      return json(res, 200, payload);
     }
     if (req.method === 'POST' && writes.has(action)) {
       const data = await readBody(req);

@@ -14,6 +14,8 @@ Your word is **idli**. Sam says **“steamed.”** Jo says **“crispy.”** Did
 
 Choose **Random** to mix word pairs from all the everyday themes.
 
+A player who joins with the host’s exact display name becomes a co-host. Hosts can use **Manage players** to remove players. Only the primary host can remove a co-host.
+
 Players can join an active room if there’s space. They can use room chat right away and join the next round when a table has a seat. During the tournament final or when no table can take another player, they can chat and wait for the next game.
 
 Players leave immediately when they exit. A seat is also freed after about two minutes without a connection. If the table lead leaves, another player takes over. If the imposter leaves before results, the game skips that round without awarding points.

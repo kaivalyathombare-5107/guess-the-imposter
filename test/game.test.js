@@ -320,6 +320,55 @@ test('presence updates keep connected players and remove a disconnected host acr
   assert.equal(await store.get(code), null);
 });
 
+test('exact name matches become co-hosts and can remove other players from an active game', async () => {
+  const store = createMemoryStore({ ttlMs: roomTtlMs });
+  const first = createGame(Date.now, store);
+  const second = createGame(Date.now, store);
+  const created = await first.handleAsync('create', { name: 'Host', pack: 'software', mode: 'quick' });
+  const code = created.state.code;
+  const host = { code, token: created.token };
+  const duplicate = await second.handleAsync('join', { code, name: 'Host' });
+  const different = await first.handleAsync('join', { code, name: 'host' });
+  const guest = await second.handleAsync('join', { code, name: 'Guest' });
+  const coHost = { code, token: duplicate.token };
+  assert.equal(duplicate.state.host, true);
+  assert.equal(duplicate.state.hostId, created.state.me);
+  assert.equal(different.state.host, false);
+  await first.handleAsync('start', {}, host);
+  await assert.rejects(second.handleAsync('remove', { target: guest.state.me },
+    { code, token: different.token }), { status: 403 });
+  await assert.rejects(first.handleAsync('remove', { target: created.state.me }, coHost), { status: 403 });
+  const updated = await second.handleAsync('remove', { target: guest.state.me }, coHost);
+  assert.equal(updated.players.some(player => player.id === guest.state.me), false);
+  await assert.rejects(first.handleAsync('state', {}, { code, token: guest.token }), { status: 404 });
+  const remaining = await first.handleAsync('remove', { target: duplicate.state.me }, host);
+  assert.equal(remaining.players.some(player => player.id === duplicate.state.me), false);
+});
+
+test('incremental state sends chat and game changes without resending unchanged snapshots', () => {
+  const room = setup('quick', 3);
+  const [host, guest, other] = room.seats;
+  room.action(host, 'start');
+  const state = room.state(guest);
+  const feed = { revision: state.revision, chatMatch: state.match, chatAfter: 0, chatLimit: 1 };
+  assert.deepEqual(room.game.handle('state', feed, guest), { unchanged: true });
+  room.action(host, 'chat', { id: 'first', text: 'First' });
+  room.action(other, 'chat', { id: 'second', text: 'Second' });
+  const first = room.game.handle('state', feed, guest);
+  assert.equal(first.unchanged, true);
+  assert.equal(first.moreChat, true);
+  assert.deepEqual(first.chat.map(message => message.text), ['First']);
+  const second = room.game.handle('state', { ...feed, chatAfter: 1 }, guest);
+  assert.equal(second.moreChat, false);
+  assert.deepEqual(second.chat.map(message => message.text), ['Second']);
+  room.action(host, 'advance');
+  const changed = room.game.handle('state', { ...feed, chatAfter: 2 }, guest);
+  assert.notEqual(changed.revision, feed.revision);
+  assert.equal(changed.round.phase, 'discussion');
+  assert.deepEqual(changed.chat, []);
+  assert.equal(room.state(guest).chat.length, 2);
+});
+
 test('shared store persists rooms across separate game instances and retries concurrent writes', async () => {
   let now = 1000;
   const store = createMemoryStore({ ttlMs: roomTtlMs, clock: () => now });

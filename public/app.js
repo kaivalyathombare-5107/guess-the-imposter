@@ -4,6 +4,7 @@ import { initChat } from './chat.js';
 const app = document.querySelector('#app');
 const landing = app.innerHTML;
 const help = document.querySelector('#help');
+const playersDialog = document.querySelector('#players-dialog');
 
 function readInvite() {
   const query = (new URLSearchParams(location.search).get('room') || '').trim();
@@ -24,6 +25,9 @@ let catalog;
 let busy = false;
 let pollTimer;
 let pollController;
+let unchangedPolls = 0;
+let pollFailures = 0;
+let pollLatency = 0;
 let countdownTimer;
 let countdownEnd = 0;
 let rendered = 'home';
@@ -33,11 +37,11 @@ let cardOpen = false;
 let fxScene = '';
 let prevSnapshot = null;
 let exitArmTimer;
+let managedPlayersKey = '';
 
 const symbols = { create: '+', join: '→' };
-const FAST_POLL_MS = 250;
-const IDLE_POLL_MS = 1000;
-const POLL_TIMEOUT_MS = 5000;
+const POLL_TIMEOUT_MS = 10000;
+const REQUEST_TIMEOUT_MS = 12000;
 const RECONNECTING = 'Connection interrupted. Reconnecting…';
 const chat = initChat(document.querySelector('#room-chat'),
   (message, signal) => request('chat', message, signal), () => schedulePoll(0));
@@ -74,6 +78,9 @@ async function copyText(text, inputEl) {
 
 function remember(next) {
   seat = next;
+  unchangedPolls = 0;
+  pollFailures = 0;
+  pollLatency = 0;
   try {
     if (next) sessionStorage.setItem('one-word-off-seat', JSON.stringify(next));
     else sessionStorage.removeItem('one-word-off-seat');
@@ -82,18 +89,21 @@ function remember(next) {
 
 async function request(action, data, signal) {
   const headers = seat ? { 'X-Room': seat.code, 'X-Seat': seat.token } : {};
-  const result = await fetch('/api/' + action, data === undefined ? { headers, signal } : {
-    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(data), signal,
-  });
-  let payload = {};
+  const controller = signal ? null : new AbortController();
+  const timeout = controller && window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  signal ??= controller.signal;
   try {
-    payload = await result.json();
-  } catch {
-    if (!result.ok) throw Object.assign(new Error(`Server error (${result.status}).`), { status: result.status });
-    throw new Error('Invalid server response.');
+    const result = await fetch('/api/' + action, data === undefined ? { headers, signal } : {
+      method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(data), signal,
+    });
+    if (result.status === 204) return null;
+    const payload = await result.json().catch(() => null);
+    if (!result.ok) throw Object.assign(new Error(payload?.error || `Server error (${result.status}).`), { status: result.status });
+    if (!payload) throw new Error('Invalid server response.');
+    return payload;
+  } finally {
+    if (controller) window.clearTimeout(timeout);
   }
-  if (!result.ok) throw Object.assign(new Error(payload.error || `Server error (${result.status}).`), { status: result.status });
-  return payload;
 }
 
 function button(text, action, style = 'primary', disabled = false) {
@@ -181,12 +191,38 @@ function playerName(id) {
   return html(player.name) + (identical.length > 1 ? ' · ' + (identical.indexOf(player) + 1) : '');
 }
 
+function hostLabel(player) {
+  if (!player.host) return '';
+  return `<span class="meta">${player.id === state.hostId ? 'HOST' : 'CO-HOST'}</span>`;
+}
+
+function manageControl() {
+  return state.host ? '<button class="ghost" type="button" data-action="manage-players">Manage players</button>' : '';
+}
+
+function renderManagedPlayers() {
+  if (!state?.host) {
+    playersDialog.close();
+    return;
+  }
+  const key = JSON.stringify([state.hostId, state.players]);
+  if (key === managedPlayersKey) return;
+  managedPlayersKey = key;
+  playersDialog.querySelector('.roster').innerHTML = state.players.map(player => {
+    const self = player.id === state.me;
+    const canRemove = !self && (!player.host || state.me === state.hostId);
+    const name = playerName(player.id);
+    return `<li><strong class="list-name">${name}${self ? ' (you)' : ''}</strong>${hostLabel(player)}
+      ${canRemove ? `<button class="ghost exit-button" type="button" data-remove="${html(player.id)}" aria-label="Remove ${name}">Remove</button>` : ''}</li>`;
+  }).join('');
+}
+
 function lobby(enteredRoom) {
   const mode = catalog.modes[state.mode];
   const canStart = state.players.length >= mode.min;
   const wasPresent = new Set([...app.querySelectorAll('[data-player]')].map(el => el.dataset.player));
   const roster = state.players.map(p => `<li data-player="${p.id}" class="${wasPresent.has(p.id) ? '' : 'arrival'}"><span class="avatar" aria-hidden="true">${html(Array.from(p.name)[0].toUpperCase())}</span>
-    <strong class="list-name">${playerName(p.id)}${p.id === state.me ? ' (you)' : ''}</strong>${p.id === state.hostId ? '<span class="meta">HOST</span>' : ''}</li>`).join('');
+    <strong class="list-name">${playerName(p.id)}${p.id === state.me ? ' (you)' : ''}</strong>${hostLabel(p)}</li>`).join('');
   const tiles = Array.from(state.code).map(ch => `<span class="code-tile" aria-hidden="true">${html(ch)}</span>`).join('');
   const link = shareUrl(state.code);
   const canShare = typeof navigator.share === 'function';
@@ -202,7 +238,7 @@ function lobby(enteredRoom) {
       </div>
       <p class="share-note">Anyone with this link joins your room directly.</p>
     </div></section>
-    <section class="surface"><div class="meta-row"><h2>Players</h2><span class="meta">${state.players.length} / ${mode.max}</span></div>
+    <section class="surface"><div class="meta-row"><h2>Players</h2><span class="meta">${state.players.length} / ${mode.max}</span>${manageControl()}</div>
     <ul class="roster">${roster}</ul></section>
     ${button('Start game', 'start', 'primary', !canStart)}
     <p class="caption" style="margin-top:12px">${canStart ? 'Anyone in the room can start.' : `Waiting for at least ${mode.min} players.`}</p>
@@ -234,7 +270,7 @@ function finished() {
     ${state.finalLeaderboard && state.leaderboard ? board('Your table leaderboard', state.leaderboard) : ''}
     ${state.host ? `<form class="surface" data-form="rematch"><label class="field">Play again with<select name="pack">${packOptions(state.pack)}</select></label>
       <button class="button primary" type="submit">Open rematch <span aria-hidden="true">→</span></button></form>` : ''}
-    <button class="ghost" data-action="leave">Leave room</button>`, 'GAME COMPLETE');
+    ${manageControl()}<button class="ghost" data-action="leave">Leave room</button>`, 'GAME COMPLETE');
 }
 
 function cluePhase(round) {
@@ -317,7 +353,7 @@ function roundPips(current) {
 }
 
 function exitControl() {
-  return '<button class="ghost exit-button" type="button" data-action="exit-confirm">Exit game</button>';
+  return `${manageControl()}<button class="ghost exit-button" type="button" data-action="exit-confirm">Exit game</button>`;
 }
 
 function activeGame() {
@@ -355,8 +391,12 @@ function activeGame() {
     ${content(round)}${control || ''}<div class="game-exit-row">${exitControl()}</div>`, `${stageName()} · ${packName()}`);
 }
 
+function errorTarget() {
+  return (playersDialog.open ? playersDialog : app).querySelector('.error');
+}
+
 function errorMessage(message) {
-  app.querySelector('.error')?.replaceChildren(message);
+  errorTarget()?.replaceChildren(message);
 }
 
 function roundKey() {
@@ -499,6 +539,7 @@ function triggerSceneFx(enteredRoom) {
 }
 
 function render(enteredRoom = false) {
+  document.body.classList.toggle('in-room', Boolean(state));
   if (state) {
     const round = state.round;
     const key = JSON.stringify([state.phase, state.stage, roundKey(), round?.phase, round?.submitted,
@@ -550,6 +591,7 @@ function accept(next, enteredRoom = false) {
   }
   state = next;
   render(enteredRoom);
+  if (playersDialog.open) renderManagedPlayers();
   chat.update(next);
   updateCountdown();
   if (enteredRoom || phaseChanged) window.scrollTo(0, 0);
@@ -561,7 +603,13 @@ function canPoll() {
 }
 
 function pollInterval() {
-  return state && state.phase !== 'finished' ? FAST_POLL_MS : IDLE_POLL_MS;
+  if (pollFailures) return Math.min(8000, 1000 * 2 ** (pollFailures - 1));
+  const connection = navigator.connection;
+  const slow = connection?.saveData || /^(slow-)?2g$/.test(connection?.effectiveType) || pollLatency > 650;
+  const idle = unchangedPolls >= 4;
+  if (!state || state.phase === 'finished') return slow ? 3000 : 1500;
+  if (slow) return idle ? 2500 : 1400;
+  return idle ? 1100 : 500;
 }
 
 function schedulePoll(delay = pollInterval()) {
@@ -577,16 +625,28 @@ async function poll() {
   const timeout = window.setTimeout(() => {
     controller.abort(new DOMException('State request timed out.', 'TimeoutError'));
   }, POLL_TIMEOUT_MS);
-  let retry = false;
+  let moreChat = false;
   try {
-    const params = new URLSearchParams({ chatMatch: state?.match ?? 0, chatAfter: chat.cursor });
+    const params = new URLSearchParams({ chatMatch: state?.match ?? 0, chatAfter: chat.cursor, chatLimit: 40 });
+    if (state?.revision !== undefined) params.set('revision', state.revision);
     const next = await request('state?' + params, undefined, controller.signal);
     if (controller.signal.aborted) throw controller.signal.reason;
-    accept(next);
-    if (app.querySelector('.error')?.textContent === RECONNECTING) errorMessage('');
+    const elapsed = performance.now() - started;
+    pollLatency = pollLatency ? (pollLatency + elapsed) / 2 : elapsed;
+    pollFailures = 0;
+    if (!next) {
+      unchangedPolls++;
+    } else {
+      unchangedPolls = 0;
+      moreChat = next.moreChat === true;
+      if (next.unchanged) chat.update({ ...state, chat: next.chat });
+      else accept(next);
+    }
+    if (errorTarget()?.textContent === RECONNECTING) errorMessage('');
   } catch (error) {
     if (controller.signal.reason?.name === 'AbortError') return;
     if (error.status === 404) {
+      playersDialog.close();
       invite = seat.code;
       remember(null);
       state = null;
@@ -597,17 +657,24 @@ async function poll() {
       render();
       errorMessage(error.message);
     } else {
-      retry = true;
+      pollFailures++;
       errorMessage(RECONNECTING);
     }
   } finally {
     window.clearTimeout(timeout);
     pollController = null;
-    schedulePoll(retry ? IDLE_POLL_MS : Math.max(0, pollInterval() - (performance.now() - started)));
+    let delay = pollInterval();
+    if (!pollFailures) {
+      delay = Math.max(150, delay - (performance.now() - started));
+      if (countdownEnd > performance.now()) delay = Math.min(delay, countdownEnd - performance.now() + 40);
+      if (moreChat) delay = Math.min(delay, 300);
+    }
+    schedulePoll(delay);
   }
 }
 
 function clearRoomState() {
+  playersDialog.close();
   window.clearTimeout(exitArmTimer);
   remember(null);
   state = null;
@@ -627,6 +694,7 @@ function clearRoomState() {
 async function act(action, data = {}, control) {
   if (busy) return;
   busy = true;
+  unchangedPolls = 0;
   window.clearTimeout(pollTimer);
   pollController?.abort();
   errorMessage('');
@@ -649,6 +717,7 @@ async function act(action, data = {}, control) {
       round: state.round.number, phase: state.round.phase, stage: state.stage, match: state.match,
     });
     const next = await request(action, data);
+    pollFailures = 0;
     if (roomEntry) {
       remember({ token: next.token, code: next.state.code });
       invite = '';
@@ -777,6 +846,10 @@ app.addEventListener('click', async event => {
         errorMessage('Link copied to clipboard.');
       }
     }
+  } else if (action === 'manage-players') {
+    renderManagedPlayers();
+    playersDialog.showModal();
+    errorMessage('');
   } else if (action === 'exit-confirm') {
     if (control.dataset.armed === 'true') {
       window.clearTimeout(exitArmTimer);
@@ -810,6 +883,15 @@ app.addEventListener('submit', event => {
   if (!form.dataset.form) return;
   event.preventDefault();
   void act(form.dataset.form, Object.fromEntries(new FormData(form)), event.submitter ?? form.querySelector('button[type="submit"]'));
+});
+
+playersDialog.addEventListener('click', event => {
+  const control = event.target.closest('button[data-remove]');
+  if (!control || busy || !state?.host) return;
+  const target = state.players.find(player => player.id === control.dataset.remove);
+  if (target && window.confirm(`Remove ${target.name} from the room?`)) {
+    void act('remove', { target: target.id }, control);
+  }
 });
 
 document.querySelector('#help-button').addEventListener('click', () => help.showModal());

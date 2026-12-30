@@ -1,5 +1,5 @@
 // Zero-dependency 2D-3D gaming animation, particle FX & cinematic scene transition engine.
-// - #fx-canvas (z-index: 0): subtle 3D-projected floating tabletop geometry behind UI.
+// - #fx-canvas (z-index: 0): static tabletop geometry behind UI.
 // - #burst-canvas (z-index: 75): crisp confetti, card shards, stars & ripples above UI and transitions.
 // - #scene-fx (z-index: 60): room entry transitions and in-game announcements.
 
@@ -10,11 +10,13 @@ let reduced = REDUCED_QUERY.matches;
 REDUCED_QUERY.addEventListener?.('change', event => {
   reduced = event.matches;
   if (reduced) {
+    particles.length = 0;
+    ripples.length = 0;
     clearCanvas(bgCanvas, bgCtx);
     clearCanvas(fxCanvas, fxCtx);
     dismissTransition();
   } else {
-    startLoop();
+    drawAmbient();
   }
 });
 
@@ -32,10 +34,6 @@ let height = 0;
 let dpr = 1;
 let rafId = 0;
 let lastTime = 0;
-let pointerX = 0.5;
-let pointerY = 0.5;
-let smoothPX = 0.5;
-let smoothPY = 0.5;
 
 const ambient = [];
 const particles = [];
@@ -67,7 +65,7 @@ function sizeCanvas(c) {
 }
 
 function resize() {
-  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  dpr = Math.min(window.devicePixelRatio || 1, 1.25);
   width = window.innerWidth;
   height = window.innerHeight;
   sizeCanvas(bgCanvas);
@@ -83,20 +81,11 @@ function seedAmbient() {
       kind,
       x: Math.random(),
       y: Math.random(),
-      z: rand(0.22, 1.0),
       size: kind === 'card' ? rand(18, 34) : kind === 'ring' ? rand(12, 26) : kind === 'diamond' ? rand(5, 11) : rand(2, 4.2),
-      vx: rand(-0.008, 0.008),
-      vy: rand(-0.012, -0.003),
-      rotX: rand(0, Math.PI * 2),
       rotY: rand(0, Math.PI * 2),
       rotZ: rand(0, Math.PI * 2),
-      vrx: rand(-0.45, 0.45),
-      vry: rand(-0.55, 0.55),
-      vrz: rand(-0.35, 0.35),
       color: pick(PALETTE),
       alpha: kind === 'card' ? rand(0.055, 0.11) : kind === 'ring' ? rand(0.06, 0.13) : rand(0.16, 0.42),
-      twinkle: rand(0, Math.PI * 2),
-      twinkleSpeed: rand(1.1, 2.6),
     });
   }
 }
@@ -111,36 +100,20 @@ function drawRoundedRect(context, x, y, w, h, r) {
   context.closePath();
 }
 
-function drawAmbient(dt, now) {
-  if (!bgCtx) return;
-  const parallaxX = (smoothPX - 0.5) * 34;
-  const parallaxY = (smoothPY - 0.5) * 26;
-
+function drawAmbient() {
+  if (reduced || !bgCtx) return;
+  bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   for (const item of ambient) {
-    item.x += item.vx * item.z * dt;
-    item.y += item.vy * item.z * dt;
-    item.rotX += item.vrx * dt;
-    item.rotY += item.vry * dt;
-    item.rotZ += item.vrz * dt;
-
-    if (item.y < -0.1) { item.y = 1.1; item.x = Math.random(); }
-    if (item.x < -0.1) item.x = 1.1;
-    if (item.x > 1.1) item.x = -0.1;
-
-    const px = item.x * width - parallaxX * item.z;
-    const py = item.y * height - parallaxY * item.z;
     const scaleX = Math.cos(item.rotY);
-    const scaleY = Math.cos(item.rotX);
-    const twinkle = item.kind === 'spark' ? 0.55 + 0.45 * Math.sin(now * 0.001 * item.twinkleSpeed + item.twinkle) : 1;
 
     bgCtx.save();
-    bgCtx.translate(px, py);
+    bgCtx.translate(item.x * width, item.y * height);
     bgCtx.rotate(item.rotZ);
-    bgCtx.globalAlpha = item.alpha * twinkle;
+    bgCtx.globalAlpha = item.alpha;
 
     if (item.kind === 'card') {
       const sx = Math.abs(scaleX) < 0.14 ? 0.14 * Math.sign(scaleX || 1) : scaleX;
-      bgCtx.scale(sx, 0.88 + 0.12 * scaleY);
+      bgCtx.scale(sx, 0.9);
       const w = item.size;
       const h = item.size * 1.38;
       drawRoundedRect(bgCtx, -w / 2, -h / 2, w, h, 4);
@@ -154,7 +127,7 @@ function drawAmbient(dt, now) {
       drawRoundedRect(bgCtx, -w / 2 + 3.5, -h / 2 + 3.5, w - 7, h - 7, 2);
       bgCtx.stroke();
     } else if (item.kind === 'ring') {
-      bgCtx.scale(1, Math.max(0.28, Math.abs(scaleY)));
+      bgCtx.scale(1, 0.65);
       bgCtx.beginPath();
       bgCtx.arc(0, 0, item.size, 0, Math.PI * 2);
       bgCtx.strokeStyle = item.color;
@@ -259,30 +232,23 @@ function drawParticles(dt) {
 }
 
 function tick(now) {
-  if (reduced || (!bgCtx && !fxCtx)) { rafId = 0; return; }
-  const dt = Math.min(0.05, Math.max(0.001, (now - (lastTime || now)) / 1000));
+  rafId = 0;
+  if (reduced || document.hidden || !fxCtx) return;
+  if (now - lastTime < 32) {
+    rafId = requestAnimationFrame(tick);
+    return;
+  }
+  const dt = Math.min(0.08, (now - lastTime) / 1000);
   lastTime = now;
-
-  smoothPX += (pointerX - smoothPX) * Math.min(1, dt * 6);
-  smoothPY += (pointerY - smoothPY) * Math.min(1, dt * 6);
-
-  if (bgCtx) {
-    bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    bgCtx.clearRect(0, 0, width, height);
-    drawAmbient(dt, now);
-  }
-  if (fxCtx) {
-    fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    fxCtx.clearRect(0, 0, width, height);
-    if (ripples.length) drawRipples(dt);
-    if (particles.length) drawParticles(dt);
-  }
-
-  rafId = requestAnimationFrame(tick);
+  fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  fxCtx.clearRect(0, 0, width, height);
+  drawRipples(dt);
+  drawParticles(dt);
+  if (particles.length || ripples.length) rafId = requestAnimationFrame(tick);
 }
 
 function startLoop() {
-  if (reduced || rafId || (!bgCanvas && !fxCanvas)) return;
+  if (reduced || rafId || document.hidden || !fxCtx || (!particles.length && !ripples.length)) return;
   lastTime = performance.now();
   rafId = requestAnimationFrame(tick);
 }
@@ -301,7 +267,8 @@ export function burst(x, y, options = {}) {
     life = 0.85,
   } = options;
 
-  for (let i = 0; i < count; i++) {
+  const available = 36 - particles.length;
+  for (let i = 0; i < Math.min(count, available); i++) {
     const theta = spread >= Math.PI * 2 ? Math.random() * Math.PI * 2 : angle + (Math.random() - 0.5) * spread;
     const v = rand(speed * 0.35, speed * 1.15);
     particles.push({
@@ -336,7 +303,7 @@ export function burstFromElement(el, options = {}) {
 }
 
 export function ripple(x, y, color = '#e3fa9f', end = 96) {
-  if (reduced || !fxCanvas) return;
+  if (reduced || !fxCanvas || ripples.length >= 4) return;
   ripples.push({ x, y, start: 8, end, color, age: 0, life: 0.52 });
   startLoop();
 }
@@ -346,14 +313,14 @@ export function confetti(count = 72) {
   const left = { x: width * 0.14, y: height * 0.28 };
   const right = { x: width * 0.86, y: height * 0.28 };
   const center = { x: width * 0.5, y: height * 0.18 };
-  const each = Math.ceil(count / 3);
+  const each = Math.min(12, Math.ceil(count / 3));
   burst(left.x, left.y, { count: each, angle: -Math.PI * 0.32, spread: 1.05, speed: 500, gravity: 390, life: 1.75, size: 6.8, shapes: ['confetti', 'card', 'star'] });
   burst(right.x, right.y, { count: each, angle: -Math.PI * 0.68, spread: 1.05, speed: 500, gravity: 390, life: 1.75, size: 6.8, shapes: ['confetti', 'card', 'star'] });
   burst(center.x, center.y, { count: each, angle: -Math.PI / 2, spread: 1.9, speed: 360, gravity: 330, life: 1.6, size: 6.2, shapes: ['confetti', 'star'] });
 }
 
 export function screenShake() {
-  if (reduced) return;
+  if (reduced || document.body.classList.contains('in-room')) return;
   const target = document.body;
   target.classList.remove('fx-shake');
   void target.offsetWidth;
@@ -625,16 +592,13 @@ function clearTouchCard() {
 }
 
 function handleTiltMove(event) {
-  if (reduced) return;
+  if (reduced || document.body.classList.contains('in-room')) return;
   if (event.pointerType === 'touch') {
     if (!isTouchDown) return;
     const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest?.(TOUCH_SELECTOR);
     setTouchCard(hit || null, event.clientX, event.clientY);
     return;
   }
-
-  pointerX = event.clientX / Math.max(1, window.innerWidth);
-  pointerY = event.clientY / Math.max(1, window.innerHeight);
 
   // Desktop cursor hover for any card
   const touchEl = event.target?.closest?.('[data-touch-card], .sim-seat, .code-tile, .vote-choice, .result-words > div');
@@ -663,7 +627,7 @@ function handleTiltMove(event) {
 }
 
 function handlePointerDown(event) {
-  if (reduced || event.pointerType !== 'touch') return;
+  if (reduced || event.pointerType !== 'touch' || document.body.classList.contains('in-room')) return;
   isTouchDown = true;
   const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest?.(TOUCH_SELECTOR);
   if (hit) setTouchCard(hit, event.clientX, event.clientY);
@@ -675,7 +639,7 @@ function handlePointerUp() {
 }
 
 function handleTouchStart(event) {
-  if (reduced) return;
+  if (reduced || document.body.classList.contains('in-room')) return;
   const touch = event.touches[0];
   if (!touch) return;
   isTouchDown = true;
@@ -1002,10 +966,12 @@ export function initMotion() {
 
   resize();
   seedAmbient();
+  drawAmbient();
 
   window.addEventListener('resize', () => {
     resize();
     seedAmbient();
+    drawAmbient();
     if (simPhase === 'vote' && simEl()) {
       drawSimBeams(SIM_SCENARIOS[simScenarioIdx % SIM_SCENARIOS.length]);
     }
@@ -1014,15 +980,20 @@ export function initMotion() {
   document.addEventListener('pointermove', handleTiltMove, { passive: true });
   document.addEventListener('pointerup', handlePointerUp, { passive: true });
   document.addEventListener('pointercancel', handlePointerUp, { passive: true });
-  document.addEventListener('touchstart', handleTouchStart, { passive: true });
-  document.addEventListener('touchmove', handleTouchMove, { passive: true });
-  document.addEventListener('touchend', handleTouchEnd, { passive: true });
-  document.addEventListener('touchcancel', handleTouchEnd, { passive: true });
+  if (!window.PointerEvent) {
+    document.addEventListener('touchstart', handleTouchStart, { passive: true });
+    document.addEventListener('touchmove', handleTouchMove, { passive: true });
+    document.addEventListener('touchend', handleTouchEnd, { passive: true });
+    document.addEventListener('touchcancel', handleTouchEnd, { passive: true });
+  }
   document.addEventListener('pointerleave', handlePointerLeave, { passive: true });
   document.addEventListener('click', handleGlobalClick, { passive: true });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      particles.length = 0;
+      ripples.length = 0;
+      clearCanvas(fxCanvas, fxCtx);
       stopSim();
     } else if (!reduced) {
       startLoop();
@@ -1030,7 +1001,6 @@ export function initMotion() {
     }
   });
 
-  if (!reduced) startLoop();
   startSim();
 }
 

@@ -125,6 +125,12 @@
     <span class="sr-only chat-status" role="status"></span>
   </aside>
   <footer class="wrap footer"><span>ONE WORD OFF</span><span>A word game for friends, family, and teams</span></footer>
+  <dialog id="players-dialog" aria-labelledby="players-title">
+    <form method="dialog"><button class="close" aria-label="Close player list">×</button></form>
+    <h2 id="players-title">Manage players</h2>
+    <ul class="roster"></ul>
+    <p class="error" role="alert"></p>
+  </dialog>
   <dialog id="help" aria-labelledby="help-title">
     <form method="dialog"><button class="close" aria-label="Close rules">×</button></form>
     <p class="eyebrow"><i></i> THE RULES</p>

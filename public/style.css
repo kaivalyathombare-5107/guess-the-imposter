@@ -2190,9 +2190,28 @@ dialog li + li { margin-top: 8px; }
 
 .game-exit-row {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   justify-content: flex-start;
   margin-top: 18px;
 }
+
+.in-room .bg-orbs span,
+.in-room .brand-mark b,
+.in-room .secret-flip:not(.is-open) .secret-front::before,
+.in-room .round-pip.current,
+.in-room .winner::before,
+.in-room .winner-mark {
+  animation: none;
+}
+
+.in-room .site-head,
+.in-room dialog::backdrop {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+#players-dialog .list-name { overflow-wrap: anywhere; }
+#players-dialog .roster li { flex-wrap: wrap; }
 .exit-button {
   min-height: 44px;
   color: var(--muted);

@@ -43,6 +43,13 @@ function ranking(table) {
 }
 
 function openRound(table) {
+  for (const player of table.waiting ?? []) {
+    table.players.push(player);
+    table.rotation.push(player);
+    table.scores.set(player.id, 0);
+    table.seed.set(player.id, table.seed.size);
+  }
+  delete table.waiting;
   const number = table.round.number + 1;
   const [common, odd] = shuffle(table.pairs[number - 1]);
   table.round = {
@@ -179,7 +186,8 @@ function serializeTable(table) {
   return {
     number: table.number,
     playerIds: table.players.map(p => p.id),
-    leadId: table.lead.id,
+    leadId: table.lead?.id,
+    waitingIds: table.waiting?.map(p => p.id),
     rotationIds: table.rotation.map(p => p.id),
     scores: Object.fromEntries(table.scores),
     seed: Object.fromEntries(table.seed),
@@ -193,6 +201,7 @@ function deserializeTable(data, playerById) {
     number: data.number,
     players: data.playerIds.map(id => playerById.get(id)).filter(Boolean),
     lead: playerById.get(data.leadId),
+    waiting: data.waitingIds?.map(id => playerById.get(id)).filter(Boolean),
     rotation: data.rotationIds.map(id => playerById.get(id)).filter(Boolean),
     scores: new Map(Object.entries(data.scores || {})),
     seed: new Map(Object.entries(data.seed || {})),
@@ -258,6 +267,13 @@ export function createGame(clock = Date.now, store = null) {
   function add(room, name, now) {
     const player = { id: randomUUID(), token: randomUUID(), name };
     room.players.push(player);
+    if (room.phase === 'active' && room.stage !== 'final') {
+      const tableSize = table => table.players.length + (table.waiting?.length ?? 0);
+      const table = room.tables
+        .filter(table => table.round.number < roundsPerStage && tableSize(table) < modes.quick.max)
+        .sort((a, b) => tableSize(a) - tableSize(b))[0];
+      if (table) (table.waiting ??= []).push(player);
+    }
     room.touched = now;
     return { token: player.token, state: view(room, player, now) };
   }
@@ -272,9 +288,13 @@ export function createGame(clock = Date.now, store = null) {
     if (table) Object.assign(state, {
       table: table.number, tableLead: table.lead.id, tableCount: room.tables.length, round: roundView(table, player, now), leaderboard: ranking(table),
     });
-    if (room.qualifiers.length && !table) {
-      state.qualified = false;
-      state.leaderboard = ranking(room.qualifiers.find(t => t.players.includes(player)));
+    if (!table) {
+      const qualifier = room.qualifiers.find(t => t.players.includes(player));
+      if (qualifier) {
+        state.qualified = false;
+        state.leaderboard = ranking(qualifier);
+      }
+      if (room.tables.some(t => t.waiting?.includes(player))) state.waitingForRound = true;
       if (room.phase === 'finished') state.finalLeaderboard = ranking(room.tables[0]);
     }
     if (feed && room.phase === 'active') {
@@ -304,14 +324,15 @@ export function createGame(clock = Date.now, store = null) {
       playerCount: room.players.length,
       maxPlayers: modeInfo.max,
       hostName: room.players[0]?.name ?? 'Host',
-      open: room.phase === 'lobby' && room.players.length < modeInfo.max,
+      open: room.phase !== 'finished' && room.players.length < modeInfo.max,
     };
   }
 
   function applyJoin(room, data, now) {
     const name = clean(data.name, 24, 'Enter a name of 1–24 characters.');
     if (!room) fail(404, 'Room not found. Check the code and try again.');
-    if (room.phase !== 'lobby') fail(409, 'This game has started. Ask the host when the next game opens.');
+    advanceExpiredRounds(room, now);
+    if (room.phase === 'finished') fail(409, 'This game has ended. Ask the host to open a rematch.');
     if (room.players.length >= modes[room.mode].max) fail(409, 'This room is full.');
     return add(room, name, now);
   }
@@ -346,7 +367,12 @@ export function createGame(clock = Date.now, store = null) {
 
     if (action === 'leave') {
       let deleted = false;
-      if (room.phase === 'lobby' || room.phase === 'finished') {
+      const playing = room.phase === 'active' && (room.tables.some(t => t.players.includes(player)) ||
+        room.qualifiers.some(t => t.players.includes(player)));
+      if (!playing) {
+        for (const table of room.tables) {
+          if (table.waiting) table.waiting = table.waiting.filter(p => p !== player);
+        }
         room.players = room.players.filter(p => p !== player);
         if (!room.players.length) deleted = true;
       }

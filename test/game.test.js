@@ -60,7 +60,6 @@ function groupRound(room, seats, plan) {
 test('quick game scores a capture for all non-imposters and ranks the full field after five rounds', () => {
   const room = setup('quick', 4);
   assert.equal(room.action(room.seats[1], 'start', {}).phase, 'active');
-  assert.throws(() => room.game.handle('join', { code: room.code, name: 'Late' }), { status: 409 });
   const oddCounts = new Map();
   const expected = new Map();
   const expectedPairs = new Set();
@@ -111,6 +110,38 @@ test('a quick game requires three seats and completes five rounds at the minimum
   const final = room.state(guest);
   assert.equal(final.phase, 'finished');
   assert.deepEqual(final.leaderboard.map(player => player.score), [80, 60, 60]);
+});
+
+test('a late player can chat immediately and enters the next round with zero points', async () => {
+  let now = 1000;
+  const store = createMemoryStore({ ttlMs: roomTtlMs, clock: () => now });
+  const game = createGame(() => now, store);
+  const create = await game.handleAsync('create', { name: 'Host', mode: 'quick', pack: 'software' });
+  const code = create.state.code;
+  const host = { code, token: create.token };
+  for (const name of ['Two', 'Three']) await game.handleAsync('join', { code, name });
+  await game.handleAsync('start', {}, host);
+  assert.equal((await game.handleAsync('preview', { code })).open, true);
+  const joined = await game.handleAsync('join', { code, name: 'Late' });
+  const late = { code, token: joined.token };
+  assert.equal(joined.state.waitingForRound, true);
+  assert.equal(joined.state.round, undefined);
+  await game.handleAsync('chat', { match: 1, id: 'hello', text: 'Hi!' }, late);
+  assert.equal((await game.handleAsync('state', {}, host)).chat[0].text, 'Hi!');
+  const context = { match: 1, stage: 'quick', round: 1 };
+  await assert.rejects(game.handleAsync('clue', { ...context, clue: 'A hint' }, late), { status: 409 });
+  const advance = phase => game.handleAsync('advance', { ...context, phase }, host);
+  await advance('clue');
+  const voting = await advance('discussion');
+  assert.equal(voting.round.clues.length, 3);
+  await advance('vote');
+  now += revealDurationMs;
+  const next = await game.handleAsync('state', {}, late);
+  assert.equal(next.waitingForRound, undefined);
+  assert.equal(next.round.number, 2);
+  assert.ok(next.round.word);
+  assert.equal(next.leaderboard.find(player => player.id === next.me).score, 0);
+  await game.handleAsync('clue', { ...context, round: 2, clue: 'A hint' }, late);
 });
 
 test('ties and abstentions award the imposter 60; submissions stay private and locked', () => {
@@ -195,6 +226,9 @@ for (const [count, finalSize] of [[9, 4], [64, 8]]) {
     }
     const finalists = room.seats.filter(seat => room.state(seat).round);
     const eliminated = room.seats.find(seat => !finalists.includes(seat));
+    const visitor = count === 9 ? room.game.handle('join', { code: room.code, name: 'Late finalist' }) : null;
+    assert.equal(visitor?.state.round, undefined);
+    assert.equal(visitor?.state.waitingForRound, undefined);
     assert.equal(finalists.length, finalSize);
     assert.equal(room.state(eliminated).chat.length, 1);
     room.action(eliminated, 'chat', { match: 1, id: 'final-watch', text: 'Good luck!' });
@@ -210,6 +244,11 @@ for (const [count, finalSize] of [[9, 4], [64, 8]]) {
     assert.equal(room.state(finalists[0]).phase, 'finished');
     assert.equal(room.state(eliminated).finalLeaderboard.length, finalSize);
     assert.equal(room.state(eliminated).qualified, false);
+    if (visitor) {
+      const final = room.state({ code: room.code, token: visitor.token });
+      assert.equal(final.finalLeaderboard.length, finalSize);
+      assert.equal(final.leaderboard, undefined);
+    }
     assert.equal(room.state(eliminated).chat, undefined);
     assert.throws(() => room.game.handle('chat', message, host), { status: 409 });
     room.action(host, 'rematch', { pack: 'software' });

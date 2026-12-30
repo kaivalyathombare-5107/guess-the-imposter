@@ -130,8 +130,8 @@ function inviteScreen() {
     <span>${invitePreview.playerCount} / ${invitePreview.maxPlayers} players</span>
   </div>`;
   if (!invitePreview.open) {
-    const reason = invitePreview.phase !== 'lobby'
-      ? 'This game has already started. Ask the host when the next game opens.'
+    const reason = invitePreview.phase === 'finished'
+      ? 'This game has ended. Ask the host to open a rematch.'
       : 'This room is full right now.';
     return shell(`${html(invitePreview.hostName)}'s room`, 'This room is closed to new players.',
       `<section class="surface invite-closed">
@@ -141,7 +141,9 @@ function inviteScreen() {
         <button class="button primary" data-page="create">Create your own room <span aria-hidden="true">→</span></button>
       </section>`, 'DIRECT INVITE', true);
   }
-  return shell(`${html(invitePreview.hostName)} invited you`, 'Pick your name to jump straight into the lobby.',
+  const caption = invitePreview.phase === 'active' ? 'Pick your name to join the game in progress.'
+    : 'Pick your name to jump straight into the lobby.';
+  return shell(`${html(invitePreview.hostName)} invited you`, caption,
     `<form class="surface room-entry-form" data-form="join">
       <input type="hidden" name="code" value="${html(invitePreview.code)}">
       <p class="meta">ROOM CODE</p>
@@ -220,12 +222,13 @@ function stageName() {
 function finished() {
   const rankings = state.finalLeaderboard || state.leaderboard;
   const winners = rankings.filter(p => p.rank === 1).map(p => playerName(p.id));
-  return shell(winners.length === 1 ? winners[0] + ' wins!' : 'Shared first place!', 'Five rounds complete.',
-    `<section class="surface winner"><span class="winner-mark" aria-hidden="true">✦</span>
+  const title = winners.length === 1 ? winners[0] + ' wins!' : winners.length ? 'Shared first place!' : 'Game complete';
+  return shell(title, 'Five rounds complete.',
+    `${winners.length ? `<section class="surface winner"><span class="winner-mark" aria-hidden="true">✦</span>
       <h2>${winners.join(', ')}</h2><p class="caption">${rankings[0].score} points · First place</p>
-    </section>
+    </section>` : ''}
     ${board(state.mode === 'tournament' ? 'Office final leaderboard' : 'Final leaderboard', rankings)}
-    ${state.finalLeaderboard ? board('Your table leaderboard', state.leaderboard) : ''}
+    ${state.finalLeaderboard && state.leaderboard ? board('Your table leaderboard', state.leaderboard) : ''}
     ${state.host ? `<form class="surface" data-form="rematch"><label class="field">Play again with<select name="pack">${packOptions(state.pack)}</select></label>
       <button class="button primary" type="submit">Open rematch <span aria-hidden="true">→</span></button></form>` : ''}
     <button class="ghost" data-action="leave">Leave room</button>`, 'GAME COMPLETE');
@@ -315,6 +318,10 @@ function exitControl() {
 }
 
 function activeGame() {
+  if (state.waitingForRound) return shell('You’re in', 'You’ll join the next round. Room chat is open while you wait.',
+    `<div class="game-exit-row">${exitControl()}</div>`, 'GAME IN PROGRESS');
+  if (!state.round && !state.leaderboard) return shell('Game in progress', 'You can use room chat now and play in the next game.',
+    `<div class="game-exit-row">${exitControl()}</div>`, 'ROOM OPEN');
   if (!state.round) return shell('Your qualifier is complete', 'Watch for the office final results.',
     `${board('Your table leaderboard', state.leaderboard)}<div class="game-exit-row">${exitControl()}</div>`, 'OFFICE TOURNAMENT');
   const round = state.round;
@@ -492,7 +499,7 @@ function render(enteredRoom = false) {
   if (state) {
     const round = state.round;
     const key = JSON.stringify([state.phase, state.stage, roundKey(), round?.phase, round?.submitted,
-      round?.vote, state.host, state.pack, state.phase === 'lobby' ? state.players : null, revealed]);
+      round?.vote, state.host, state.pack, state.waitingForRound, state.phase === 'lobby' ? state.players : null, revealed]);
     if (key !== rendered) {
       const currentRoundKey = roundKey();
       if (revealed !== currentRoundKey) cardOpen = false;
@@ -505,7 +512,7 @@ function render(enteredRoom = false) {
       triggerSceneFx(enteredRoom);
     }
   } else {
-    const pageKey = `${page}/${invite}/${invitePreview?.code ?? ''}/${invitePreview?.playerCount ?? ''}/${invitePreview?.open ?? ''}/${inviteError}`;
+    const pageKey = `${page}/${invite}/${invitePreview?.code ?? ''}/${invitePreview?.phase ?? ''}/${invitePreview?.playerCount ?? ''}/${invitePreview?.open ?? ''}/${inviteError}`;
     if (rendered !== pageKey) {
       app.innerHTML = page === 'home' ? landing : page === 'invite' ? inviteScreen() : entryForm();
       rendered = pageKey;

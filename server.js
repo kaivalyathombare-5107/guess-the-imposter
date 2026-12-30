@@ -11,11 +11,12 @@ const staticEntries = new Map([
   ['/', ['text/html', 'index.html']],
   ['/style.css', ['text/css', 'style.css']],
   ['/app.js', ['text/javascript', 'app.js']],
+  ['/chat.js', ['text/javascript', 'chat.js']],
   ['/motion.js', ['text/javascript', 'motion.js']],
 ]);
 const assetCache = new Map();
 const reads = new Set(['catalog', 'state']);
-const writes = new Set(['create', 'join', 'start', 'clue', 'vote', 'advance', 'rematch', 'leave']);
+const writes = new Set(['create', 'join', 'start', 'clue', 'vote', 'advance', 'rematch', 'leave', 'chat']);
 
 function loadAsset(path) {
   if (!staticEntries.has(path)) return null;
@@ -121,7 +122,8 @@ export async function handleRequest(req, res) {
       return json(res, 200, await game.handleAsync('preview', { code: url.searchParams.get('code') || '' }));
     }
     if (req.method === 'GET' && reads.has(action)) {
-      return json(res, 200, await game.handleAsync(action, {}, { code: headers['x-room'], token: headers['x-seat'] }));
+      const feed = { chatMatch: Number(url.searchParams.get('chatMatch')), chatAfter: Number(url.searchParams.get('chatAfter')) };
+      return json(res, 200, await game.handleAsync(action, feed, { code: headers['x-room'], token: headers['x-seat'] }));
     }
     if (req.method === 'POST' && writes.has(action)) {
       const data = await readBody(req);

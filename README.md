@@ -21,21 +21,23 @@ Your clue is **“split.”** Sam writes **“merge.”** Jo writes **“copy.�
 
 **Reveal your word.** Most players see the same word. One gets a related word from the same pack. Everyone sees the same kind of card, so even the imposter has to read the room.
 
-**Drop a clue.** Type a short hint and lock it in. The host taps **Reveal clues** when the table is ready. Every clue appears together.
+**Drop a clue.** Type a short hint and lock it in. The table lead taps **Reveal clues** when the table is ready. Every clue appears together.
 
-**Cast your vote.** Pick the player you think got the odd word. The host taps **End voting** to reveal both words, the imposter, and the tally. Take a moment to argue about that “copy” clue before tapping **Next round**.
+**Discuss the clues.** Open **Chat** in the bottom-right corner to compare clues with everyone in the room. You can send messages throughout the game. An unread bubble appears when someone sends a message while chat is closed. The table lead taps **Start voting** after discussion.
+
+**Cast your vote.** Pick the player you think got the odd word. The table lead taps **End voting** to reveal both words, the imposter, and the tally. The game advances after five seconds.
 
 | When the votes are in | Who scores? |
 | --- | --- |
 | The imposter gets more votes than any other player | Every other player earns **20 points**, including anyone who guessed wrong. |
 | Someone else leads, the lead is tied, or nobody votes | The imposter earns **60 points**. |
 
-After round five, choose **Show leaderboard**. Highest score wins, and tied scores share a rank.
+After round five, the leaderboard opens automatically. Highest score wins, and tied scores share a rank. Chat clears when the game finishes or the room closes.
 
 <details>
 <summary><strong>How tournament tables advance</strong></summary>
 
-Each table has a lead who moves play forward manually. With two or three tables, the top two players at each table advance. With four or more tables, each table sends its winner. A random order drawn before play breaks ties at the qualifying cutoff.
+Each table lead reveals clues and opens and ends voting. The final starts after all tables finish qualifying. With two or three tables, the top two players at each table advance. With four or more tables, each table sends its winner. A random order drawn before play breaks ties at the qualifying cutoff.
 
 </details>
 

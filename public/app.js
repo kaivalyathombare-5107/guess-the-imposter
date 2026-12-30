@@ -1,4 +1,5 @@
 import { initMotion, burstFromElement, dismissTransition, playAnnouncement, playTransition, startSim, stopSim } from './motion.js';
+import { initChat } from './chat.js';
 
 const app = document.querySelector('#app');
 const landing = app.innerHTML;
@@ -23,6 +24,8 @@ let catalog;
 let busy = false;
 let pollTimer;
 let pollController;
+let countdownTimer;
+let countdownEnd = 0;
 let rendered = 'home';
 let motionScene = '';
 let revealed = '';
@@ -35,6 +38,8 @@ const FAST_POLL_MS = 250;
 const IDLE_POLL_MS = 1000;
 const POLL_TIMEOUT_MS = 5000;
 const RECONNECTING = 'Connection interrupted. Reconnecting…';
+const chat = initChat(document.querySelector('#room-chat'),
+  (message, signal) => request('chat', message, signal), () => schedulePoll(0));
 const html = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
@@ -77,7 +82,7 @@ function remember(next) {
 async function request(action, data, signal) {
   const headers = seat ? { 'X-Room': seat.code, 'X-Seat': seat.token } : {};
   const result = await fetch('/api/' + action, data === undefined ? { headers, signal } : {
-    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(data), signal,
   });
   let payload = {};
   try {
@@ -272,6 +277,12 @@ function votePhase(round) {
   </section>`;
 }
 
+function discussionPhase(round) {
+  const clues = round.clues.map(player =>
+    `<li><strong>${playerName(player.id)}</strong><span>${player.clue ? `“${html(player.clue)}”` : 'No clue'}</span></li>`).join('');
+  return `<section class="surface"><h2>Revealed clues</h2><ul class="clue-list">${clues}</ul></section>`;
+}
+
 function revealPhase(round) {
   const result = round.result;
   const maxVotes = Math.max(1, ...round.clues.map(p => result.counts[p.id] || 0));
@@ -305,22 +316,27 @@ function activeGame() {
     board('Your table leaderboard', state.leaderboard), stageName());
   const screens = {
     clue: ['Drop a clue', 'Give a hint without giving away your word.', cluePhase],
+    discussion: ['Discuss the clues', 'Open room chat to compare clues before voting.', discussionPhase],
     vote: ['Cast your vote', 'Read the clues and pick another player.', votePhase],
     reveal: [round.result?.caught ? 'Imposter caught!' : 'Imposter escaped!', '', revealPhase],
   };
   const [title, caption, content] = screens[round.phase];
   const next = {
     clue: 'Reveal clues',
+    discussion: 'Start voting',
     vote: 'End voting',
-    reveal: round.number < 5 ? 'Next round' : 'Show leaderboard',
   }[round.phase];
-  const control = state.me === state.tableLead ? button(next, 'advance') :
-    `<p class="caption round-wait">Waiting for ${playerName(state.tableLead)} to advance.</p>`;
+  const control = next && (state.me === state.tableLead ? button(next, 'advance') :
+    `<p class="caption round-wait">Waiting for ${playerName(state.tableLead)} to advance.</p>`);
+  const showProgress = round.phase === 'clue' || round.phase === 'vote';
+  const countdown = round.phase === 'reveal'
+    ? `<span class="caption" role="timer" id="round-countdown">${round.number < 5 ? 'Next round' : 'Round ends'} in ${Math.ceil(round.remainingMs / 1000)}s</span>`
+    : '';
   return shell(title, caption,
     `<div class="surface round-status-wrap"><div class="round-status"><span class="meta">ROUND ${round.number} / 5<span class="round-pips">${roundPips(round.number)}</span></span>
-      ${round.phase === 'reveal' ? '' : '<span class="caption" id="submission-count"></span>'}</div>
-      ${round.phase === 'reveal' ? '' : '<div class="progress-track" aria-hidden="true"><div class="progress-fill" id="submission-bar"></div></div>'}</div>
-    ${content(round)}${control}`, `${stageName()} · ${packName()}`);
+      ${showProgress ? '<span class="caption" id="submission-count"></span>' : countdown}</div>
+      ${showProgress ? '<div class="progress-track" aria-hidden="true"><div class="progress-fill" id="submission-bar"></div></div>' : ''}</div>
+    ${content(round)}${control || ''}`, `${stageName()} · ${packName()}`);
 }
 
 function errorMessage(message) {
@@ -341,6 +357,18 @@ function updateSubmissionCount() {
   count.textContent = label;
   const bar = document.querySelector('#submission-bar');
   if (bar) bar.style.setProperty('--progress', Math.min(1, received / total).toFixed(3));
+}
+
+function updateCountdown() {
+  window.clearTimeout(countdownTimer);
+  const timer = document.querySelector('#round-countdown');
+  if (!timer || !countdownEnd) return;
+  const remaining = Math.max(0, countdownEnd - performance.now());
+  const seconds = Math.ceil(remaining / 1000);
+  const next = state.round.number < 5 ? 'Next round' : 'Round ends';
+  const label = seconds ? `${next} in ${seconds}s` : 'Advancing…';
+  if (timer.textContent !== label) timer.textContent = label;
+  if (seconds) countdownTimer = window.setTimeout(updateCountdown, remaining - (seconds - 1) * 1000);
 }
 
 function triggerSceneFx(enteredRoom) {
@@ -425,7 +453,7 @@ function triggerSceneFx(enteredRoom) {
   }
 
   // Clues revealed -> voting phase
-  if (prev.roundPhase === 'clue' && state.round.phase === 'vote') {
+  if (prev.roundPhase !== 'vote' && state.round.phase === 'vote') {
     playAnnouncement('vote', {
       eyebrow: 'CLUES REVEALED',
       title: 'Vote Now',
@@ -487,8 +515,18 @@ function render(enteredRoom = false) {
 
 function accept(next, enteredRoom = false) {
   const phaseChanged = state && (state.phase !== next.phase || state.round?.phase !== next.round?.phase);
+  if (next.phase === 'active' && next.round?.phase === 'reveal') {
+    const deadline = performance.now() + next.round.remainingMs;
+    const sameReveal = state?.code === next.code && state.match === next.match && state.stage === next.stage &&
+      state.round?.phase === 'reveal' && state.round.number === next.round.number && countdownEnd;
+    countdownEnd = sameReveal ? Math.min(countdownEnd, deadline) : deadline;
+  } else {
+    countdownEnd = 0;
+  }
   state = next;
   render(enteredRoom);
+  chat.update(next);
+  updateCountdown();
   if (enteredRoom || phaseChanged) window.scrollTo(0, 0);
   if (enteredRoom) app.querySelector('h1')?.focus({ preventScroll: true });
 }
@@ -516,7 +554,8 @@ async function poll() {
   }, POLL_TIMEOUT_MS);
   let retry = false;
   try {
-    const next = await request('state', undefined, controller.signal);
+    const params = new URLSearchParams({ chatMatch: state?.match ?? 0, chatAfter: chat.cursor });
+    const next = await request('state?' + params, undefined, controller.signal);
     if (controller.signal.aborted) throw controller.signal.reason;
     accept(next);
     if (app.querySelector('.error')?.textContent === RECONNECTING) errorMessage('');
@@ -525,6 +564,8 @@ async function poll() {
     if (error.status === 404) {
       remember(null);
       state = null;
+      chat.update(null);
+      updateCountdown();
       dismissTransition();
       page = 'join';
       render();
@@ -590,6 +631,8 @@ async function act(action, data = {}, control) {
     } else if (action === 'leave') {
       remember(null);
       state = null;
+      chat.update(null);
+      updateCountdown();
       dismissTransition();
       prevSnapshot = null;
       invite = '';

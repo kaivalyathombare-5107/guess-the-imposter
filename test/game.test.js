@@ -1,7 +1,7 @@
 import net from 'node:net';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame, serializeRoom, deserializeRoom, roomTtlMs } from '../game.js';
+import { createGame, serializeRoom, deserializeRoom, revealDurationMs, roomTtlMs } from '../game.js';
 import { createMemoryStore, createUpstashStore, createRedisStore } from '../store.js';
 
 function setup(mode, count) {
@@ -46,6 +46,8 @@ function groupRound(room, seats, plan) {
   const lead = tableLead(room, seats);
   assert.equal(room.state(lead).round.phase, 'clue');
   room.action(lead, 'advance');
+  assert.equal(room.state(lead).round.phase, 'discussion');
+  room.action(lead, 'advance');
   const votes = plan(odd, snapshots);
   votes.forEach((target, i) => {
     if (target) room.action(seats[i], 'vote', { target });
@@ -78,7 +80,7 @@ test('quick game scores a capture for all non-imposters and ranks the full field
     }
     const { common, odd: related } = result[0].round.result;
     expectedPairs.add([common, related].sort().join('/'));
-    room.action(room.seats[0], 'advance');
+    room.time(revealDurationMs);
   }
   assert.deepEqual([...oddCounts.values()].sort(), [1, 1, 1, 2]);
   assert.equal(expectedPairs.size, 5);
@@ -104,7 +106,7 @@ test('a quick game requires three seats and completes five rounds at the minimum
       players.map((p, i) => p.me === odd.me ? players[(i + 1) % players.length].me : odd.me));
     assert.equal(result[0].round.number, round);
     assert.equal(result[0].round.result.caught, true);
-    room.action(host, 'advance');
+    room.time(revealDurationMs);
   }
   const final = room.state(guest);
   assert.equal(final.phase, 'finished');
@@ -129,6 +131,10 @@ test('ties and abstentions award the imposter 60; submissions stay private and l
   assert.throws(() => room.action(seat, 'advance', { phase: 'clue' }), { status: 409 });
   assert.equal(room.state(seat).round.clues.filter(p => p.clue).length, 1);
   const oddSeat = room.seats[snapshots.indexOf(odd)];
+  assert.equal(room.state(oddSeat).round.phase, 'discussion');
+  assert.equal(room.state(oddSeat).round.word, undefined);
+  assert.throws(() => room.action(oddSeat, 'vote', { target: others[0].me }), { status: 409 });
+  room.action(seat, 'advance');
   assert.throws(() => room.action(oddSeat, 'vote', { target: odd.me }), { status: 400 });
   room.action(oddSeat, 'vote', { target: others[0].me });
   assert.equal(room.state(room.seats[snapshots.indexOf(others[0])]).round.vote, null);
@@ -139,9 +145,13 @@ test('ties and abstentions award the imposter 60; submissions stay private and l
   room.action(seat, 'advance');
   assert.equal(room.state(oddSeat).round.result.points, 60);
   assert.equal(room.state(oddSeat).round.result.caught, false);
-  room.time(60_000);
+  assert.equal(room.state(seat).round.remainingMs, revealDurationMs);
+  room.time(revealDurationMs - 1);
   assert.equal(room.state(seat).round.phase, 'reveal');
   assert.throws(() => room.action(seat, 'advance', { phase: 'vote' }), { status: 409 });
+  assert.throws(() => room.action(seat, 'advance'), { status: 409 });
+  room.time(1);
+  assert.equal(room.state(seat).round.number, 2);
   room.action(seat, 'advance');
   room.action(seat, 'advance');
   room.action(seat, 'advance');
@@ -155,12 +165,23 @@ for (const [count, finalSize] of [[9, 4], [64, 8]]) {
     const room = setup('tournament', count);
     room.action(room.seats[0], 'start', {});
     assert.throws(() => room.game.handle('state', {}, { code: room.code, token: 'missing' }), { status: 404 });
+    assert.throws(() => room.game.handle('chat', { match: 1, id: 'unseated', text: 'Hello' },
+      { code: room.code, token: 'missing' }), { status: 404 });
     const groups = new Map();
     for (const seat of room.seats) {
       const table = room.state(seat).table;
       if (!groups.has(table)) groups.set(table, []);
       groups.get(table).push(seat);
     }
+    const host = room.seats[0];
+    const otherTable = room.seats.find(seat => room.state(seat).table !== room.state(host).table);
+    const message = { match: 1, id: 'first', text: 'Compare the clues', name: 'Fake name' };
+    assert.deepEqual(room.action(host, 'chat', message), { sequence: 1 });
+    assert.deepEqual(room.action(host, 'chat', message), { sequence: 1 });
+    assert.equal(room.state(otherTable).chat[0].name, 'Guest 1');
+    assert.equal(room.state(otherTable).chat[0].text, 'Compare the clues');
+    assert.deepEqual(room.game.handle('state', { chatMatch: 1, chatAfter: 1 }, otherTable).chat, []);
+    assert.equal(room.game.handle('state', { chatMatch: 0, chatAfter: 1 }, otherTable).chat.length, 1);
     const qualifierPairs = new Set();
     for (let round = 0; round < 5; round++) {
       for (const seats of groups.values()) {
@@ -169,23 +190,32 @@ for (const [count, finalSize] of [[9, 4], [64, 8]]) {
           players.map((p, i) => p.me === odd.me ? players[(i + 1) % players.length].me : odd.me));
         const { common, odd } = result[0].round.result;
         qualifierPairs.add([common, odd].sort().join('/'));
-        room.action(tableLead(room, seats), 'advance');
+        room.time(revealDurationMs);
       }
     }
     const finalists = room.seats.filter(seat => room.state(seat).round);
+    const eliminated = room.seats.find(seat => !finalists.includes(seat));
     assert.equal(finalists.length, finalSize);
+    assert.equal(room.state(eliminated).chat.length, 1);
+    room.action(eliminated, 'chat', { match: 1, id: 'final-watch', text: 'Good luck!' });
+    assert.equal(room.state(finalists[0]).chat.length, 2);
     assert.ok(room.state(finalists[0]).leaderboard.every(p => p.score === 0));
     for (let round = 0; round < 5; round++) {
       const { result } = groupRound(room, finalists, (odd, players) =>
         players.map((p, i) => p.me === odd.me ? players[(i + 1) % players.length].me : odd.me));
       const { common, odd } = result[0].round.result;
       assert.equal(qualifierPairs.has([common, odd].sort().join('/')), false);
-      room.action(tableLead(room, finalists), 'advance');
+      room.time(revealDurationMs);
     }
-    const eliminated = room.seats.find(seat => !finalists.includes(seat));
     assert.equal(room.state(finalists[0]).phase, 'finished');
     assert.equal(room.state(eliminated).finalLeaderboard.length, finalSize);
     assert.equal(room.state(eliminated).qualified, false);
+    assert.equal(room.state(eliminated).chat, undefined);
+    assert.throws(() => room.game.handle('chat', message, host), { status: 409 });
+    room.action(host, 'rematch', { pack: 'software' });
+    room.action(host, 'start');
+    assert.deepEqual(room.state(host).chat, []);
+    assert.throws(() => room.game.handle('chat', message, host), { status: 409 });
   });
 }
 
@@ -240,6 +270,44 @@ test('shared store persists rooms across separate game instances and retries con
 
   const afterClues = await instanceA.handleAsync('state', {}, seats[0]);
   assert.equal(afterClues.round.received, 4);
+
+  await Promise.all(seats.map((seat, i) => (i % 2 === 0 ? instanceA : instanceB).handleAsync('chat', {
+    match: afterClues.match, id: `message-${i}`, text: `Compare hint ${i}`,
+  }, seat)));
+  const chat = (await instanceB.handleAsync('state', {}, seats[1])).chat;
+  assert.deepEqual(chat.map(message => message.sequence), [1, 2, 3, 4]);
+  assert.equal(new Set(chat.map(message => message.id)).size, 4);
+
+  const context = { stage: afterClues.stage, match: afterClues.match, round: 1 };
+  for (const phase of ['clue', 'discussion', 'vote']) {
+    await instanceA.handleAsync('advance', { ...context, phase }, seats[0]);
+  }
+  const persisted = await store.get(code);
+  assert.equal(persisted.data.tables[0].round.advanceAt, now + revealDurationMs);
+  assert.equal(persisted.data.chat.length, 4);
+  now += revealDurationMs;
+  const next = await Promise.all(seats.map((seat, i) =>
+    (i % 2 === 0 ? instanceA : instanceB).handleAsync('state', {}, seat)));
+  assert.ok(next.every(state => state.round.number === 2 && state.round.phase === 'clue'));
+  assert.equal((await store.get(code)).version, persisted.version + 1);
+
+  for (let round = 2; round <= 5; round++) {
+    for (const phase of ['clue', 'discussion', 'vote']) {
+      await instanceB.handleAsync('advance', { ...context, round, phase }, seats[0]);
+    }
+    if (round === 2) {
+      const oldRoom = await store.get(code);
+      delete oldRoom.data.tables[0].round.advanceAt;
+      await store.replace(code, oldRoom.version, oldRoom.data);
+      const reveal = await instanceA.handleAsync('state', {}, seats[0]);
+      assert.equal(reveal.round.remainingMs, revealDurationMs);
+    }
+    now += revealDurationMs;
+  }
+  const finished = await instanceB.handleAsync('state', {}, seats[2]);
+  assert.equal(finished.phase, 'finished');
+  assert.equal(finished.chat, undefined);
+  assert.equal((await store.get(code)).data.chat, undefined);
 
   // Verify TTL expiration via shared store.
   now += roomTtlMs + 1;

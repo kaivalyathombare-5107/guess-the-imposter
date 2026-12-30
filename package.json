@@ -7,8 +7,8 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
-    "build": "node --check server.js && node --check api/index.js && node --check game.js && node --check store.js && node --check packs.js && node --check public/app.js && node --check public/motion.js",
-    "lint": "node --check server.js && node --check api/index.js && node --check game.js && node --check store.js && node --check packs.js && node --check public/app.js && node --check public/motion.js && node --check test/game.test.js",
+    "build": "node --check server.js && node --check api/index.js && node --check game.js && node --check store.js && node --check packs.js && node --check public/app.js && node --check public/chat.js && node --check public/motion.js",
+    "lint": "npm run build && node --check test/game.test.js",
     "test": "node --test"
   }
 }

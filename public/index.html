@@ -101,6 +101,29 @@
       <button type="button" class="step-chip" data-sim-phase="vote"><span>03</span><strong>Vote for the imposter</strong></button>
     </section>
   </main>
+  <aside id="room-chat" class="room-chat" hidden aria-label="Room chat">
+    <section id="chat-panel" class="chat-panel" aria-labelledby="chat-title" hidden>
+      <header class="chat-header">
+        <h2 id="chat-title">Room chat</h2>
+        <button type="button" class="chat-close" aria-label="Close chat">×</button>
+      </header>
+      <div class="chat-log" role="log" aria-label="Messages" tabindex="0">
+        <p class="chat-empty">No messages yet.</p>
+        <ol class="chat-messages"></ol>
+      </div>
+      <form class="chat-form">
+        <label class="sr-only" for="chat-input">Your message</label>
+        <input id="chat-input" name="message" placeholder="Write a message…" required maxlength="300" autocomplete="off">
+        <button type="submit">Send</button>
+        <p class="chat-error" role="alert"></p>
+      </form>
+    </section>
+    <button type="button" class="chat-toggle" aria-expanded="false" aria-controls="chat-panel">
+      <span aria-hidden="true" class="chat-icon"></span> Chat
+      <span class="chat-unread" aria-hidden="true" hidden></span>
+    </button>
+    <span class="sr-only chat-status" role="status"></span>
+  </aside>
   <footer class="wrap footer"><span>ONE WORD OFF</span><span>A social deduction game for teams</span></footer>
   <dialog id="help" aria-labelledby="help-title">
     <form method="dialog"><button class="close" aria-label="Close rules">×</button></form>
@@ -109,7 +132,7 @@
     <ol>
       <li>Tap to see your secret word. One player gets a related word from the same category.</li>
       <li>Type a short clue. Keep your secret word to yourself.</li>
-      <li>Read the clues and vote for another player. The host or table lead opens voting, reveals the result, and starts the next round.</li>
+      <li>Discuss the revealed clues in room chat. The table lead opens and ends voting. After the results, the game advances in five seconds.</li>
     </ol>
     <p>If the imposter gets more votes than anyone else, every other player gets <strong>20 points</strong>. Otherwise, including a tie, the imposter gets <strong>60 points</strong>.</p>
     <p>Highest score after five rounds wins. Tournaments run table qualifiers followed by a five-round final.</p>

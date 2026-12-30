@@ -74,8 +74,14 @@ async function request(action, data) {
   const result = await fetch('/api/' + action, data === undefined ? { headers } : {
     method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   });
-  const payload = await result.json();
-  if (!result.ok) throw Object.assign(new Error(payload.error), { status: result.status });
+  let payload = {};
+  try {
+    payload = await result.json();
+  } catch {
+    if (!result.ok) throw Object.assign(new Error(`Server error (${result.status}).`), { status: result.status });
+    throw new Error('Invalid server response.');
+  }
+  if (!result.ok) throw Object.assign(new Error(payload.error || `Server error (${result.status}).`), { status: result.status });
   return payload;
 }
 
@@ -698,6 +704,7 @@ try {
   }
   render();
   setInterval(poll, 1000);
-} catch {
-  app.insertAdjacentHTML('afterbegin', '<p class="error" role="alert">Could not connect. Refresh to try again.</p>');
+} catch (error) {
+  const detail = error?.status ? ` (${error.status}: ${html(error.message)})` : '';
+  app.insertAdjacentHTML('afterbegin', `<p class="error" role="alert">Could not connect${detail}. Refresh to try again.</p>`);
 }

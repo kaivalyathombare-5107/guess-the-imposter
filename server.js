@@ -45,9 +45,10 @@ function resolvePublicOrigin(req) {
     normalizeOrigin(process.env.VERCEL_URL);
   if (fromEnv) return fromEnv;
 
-  const fwdHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  const headers = req.headers || {};
+  const fwdHost = String(headers['x-forwarded-host'] || '').split(',')[0].trim();
   if (fwdHost && /^[A-Za-z0-9.-]+(?::\d{1,5})?$/.test(fwdHost)) {
-    const fwdProto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim().toLowerCase();
+    const fwdProto = String(headers['x-forwarded-proto'] || 'https').split(',')[0].trim().toLowerCase();
     const proto = fwdProto === 'http' || fwdProto === 'https' ? fwdProto : 'https';
     return normalizeOrigin(`${proto}://${fwdHost}`);
   }
@@ -56,9 +57,14 @@ function resolvePublicOrigin(req) {
 }
 
 async function readBody(req) {
-  // On Vercel, req.body may already be parsed as an object.
+  // On Vercel, req.body may already be parsed as an object or string.
   if (req.body && typeof req.body === 'object' && !Array.isArray(req.body) && !Buffer.isBuffer(req.body)) {
     return req.body;
+  }
+  if (typeof req.body === 'string') {
+    const body = JSON.parse(req.body || '{}');
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new SyntaxError();
+    return body;
   }
   let size = 0;
   const chunks = [];
@@ -77,6 +83,15 @@ function json(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
+function resolveAction(url) {
+  const path = url.pathname;
+  if (path.startsWith('/api/')) {
+    const raw = path.slice(5).replace(/^\/+|\/+$/g, '');
+    if (raw && raw !== 'index.js' && raw !== 'index') return raw;
+  }
+  return (url.searchParams.get('__action') || '').replace(/^\/+|\/+$/g, '');
+}
+
 export async function handleRequest(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   const url = new URL(req.url || '/', 'http://localhost');
@@ -91,7 +106,8 @@ export async function handleRequest(req, res) {
     res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-cache' });
     return res.end(content);
   }
-  const action = path.startsWith('/api/') ? path.slice(5) : '';
+  const action = resolveAction(url);
+  const headers = req.headers || {};
   try {
     if (req.method === 'GET' && action === 'catalog') {
       const payload = game.handle('catalog', {}, {});
@@ -103,11 +119,11 @@ export async function handleRequest(req, res) {
       return json(res, 200, game.handle('preview', { code: url.searchParams.get('code') || '' }));
     }
     if (req.method === 'GET' && reads.has(action)) {
-      return json(res, 200, game.handle(action, {}, { code: req.headers['x-room'], token: req.headers['x-seat'] }));
+      return json(res, 200, game.handle(action, {}, { code: headers['x-room'], token: headers['x-seat'] }));
     }
     if (req.method === 'POST' && writes.has(action)) {
       const data = await readBody(req);
-      return json(res, 200, game.handle(action, data, { code: req.headers['x-room'], token: req.headers['x-seat'] }));
+      return json(res, 200, game.handle(action, data, { code: headers['x-room'], token: headers['x-seat'] }));
     }
     json(res, 404, { error: 'Page not found.' });
   } catch (error) {

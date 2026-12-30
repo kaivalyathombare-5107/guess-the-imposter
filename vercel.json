@@ -16,6 +16,11 @@
       ]
     }
   ],
+  "functions": {
+    "api/index.js": {
+      "includeFiles": "{server,game,store,packs}.js"
+    }
+  },
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index?__action=$1" },
     { "source": "/join/:code", "destination": "/index.html" },

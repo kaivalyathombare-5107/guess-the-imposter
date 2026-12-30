@@ -41,12 +41,22 @@ function decodeEnvelope(raw) {
   return { version, data: JSON.parse(raw.slice(nl + 1)) };
 }
 
+function stripQuotes(raw) {
+  if (typeof raw !== 'string') return '';
+  let value = raw.trim();
+  if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+    value = value.slice(1, -1).trim();
+  }
+  return value;
+}
+
 function normalizeRedisUrl(raw) {
-  if (!raw || typeof raw !== 'string') return '';
-  const trimmed = raw.trim().replace(/\/+$/, '');
-  if (!trimmed) return '';
+  const cleaned = stripQuotes(raw).replace(/\/+$/, '');
+  if (!cleaned) return '';
+  if (/^rediss?:\/\//i.test(cleaned)) return 'REDIS_PROTO';
+  const candidate = /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
   try {
-    const parsed = new URL(trimmed);
+    const parsed = new URL(candidate);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
     return parsed.origin + parsed.pathname.replace(/\/+$/, '');
   } catch {
@@ -116,8 +126,9 @@ export function createMemoryStore({ ttlMs = 2 * 60 * 60 * 1000, clock = Date.now
 
 export function createUpstashStore({ url, token, ttlMs = 2 * 60 * 60 * 1000, fetchImpl = fetch } = {}) {
   const endpoint = normalizeRedisUrl(url);
-  if (!endpoint || !token) {
-    throw new Error('Upstash Redis URL and token are required.');
+  const cleanToken = stripQuotes(token);
+  if (!endpoint || endpoint === 'REDIS_PROTO' || !cleanToken) {
+    throw new Error('Upstash Redis REST URL (https://...) and token are required.');
   }
   const ttlSeconds = Math.max(60, Math.ceil(ttlMs / 1000));
 
@@ -125,7 +136,7 @@ export function createUpstashStore({ url, token, ttlMs = 2 * 60 * 60 * 1000, fet
     const response = await fetchImpl(endpoint, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${cleanToken}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(args),
@@ -183,29 +194,35 @@ export function createUpstashStore({ url, token, ttlMs = 2 * 60 * 60 * 1000, fet
   };
 }
 
-export function createRoomStoreFromEnv({ ttlMs = 2 * 60 * 60 * 1000, clock = Date.now } = {}) {
-  const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '';
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
-  if (url && token) {
-    return createUpstashStore({ url, token, ttlMs });
-  }
-  if (process.env.VERCEL) {
-    return {
-      kind: 'unconfigured',
-      async get() { throw unconfiguredError(); },
-      async create() { throw unconfiguredError(); },
-      async replace() { throw unconfiguredError(); },
-      async remove() { throw unconfiguredError(); },
-      async touch() {},
-      tick() {},
-    };
-  }
-  return createMemoryStore({ ttlMs, clock });
+function makeErrorStore(message) {
+  const makeErr = () => Object.assign(new Error(message), { status: 503 });
+  return {
+    kind: 'unconfigured',
+    async get() { throw makeErr(); },
+    async create() { throw makeErr(); },
+    async replace() { throw makeErr(); },
+    async remove() { throw makeErr(); },
+    async touch() {},
+    tick() {},
+  };
 }
 
-function unconfiguredError() {
-  return Object.assign(
-    new Error('Shared storage is not configured. Connect Upstash Redis in Vercel Storage (UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN) and redeploy.'),
-    { status: 503 },
-  );
+export function createRoomStoreFromEnv({ ttlMs = 2 * 60 * 60 * 1000, clock = Date.now } = {}) {
+  const rawUrl = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '';
+  const rawToken = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
+  const endpoint = normalizeRedisUrl(rawUrl);
+  const cleanToken = stripQuotes(rawToken);
+  if (rawUrl || rawToken) {
+    if (endpoint === 'REDIS_PROTO') {
+      return makeErrorStore('UPSTASH_REDIS_REST_URL must be the HTTPS REST URL (https://...), not a redis:// URL.');
+    }
+    if (!endpoint || !cleanToken) {
+      return makeErrorStore('Invalid shared storage configuration. Check UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN in Vercel.');
+    }
+    return createUpstashStore({ url: endpoint, token: cleanToken, ttlMs });
+  }
+  if (process.env.VERCEL) {
+    return makeErrorStore('Shared storage is not configured. Connect Upstash Redis in Vercel Storage (UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN) and redeploy.');
+  }
+  return createMemoryStore({ ttlMs, clock });
 }

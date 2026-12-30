@@ -1102,6 +1102,29 @@ dialog li + li { margin-top: 8px; }
 }
 .scene-fx[hidden] { display: none !important; }
 
+.scene-fx.is-announcement {
+  inset: 10px 12px auto auto;
+  max-width: calc(100% - 24px);
+  overflow: visible;
+  pointer-events: none;
+}
+.is-announcement .sfx-stage {
+  padding: 8px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: 0 6px 22px #0e091888;
+  text-align: left;
+}
+.scene-fx.is-announcement :is(.sfx-eyebrow, .sfx-title, .sfx-sub, .sfx-badge) {
+  animation: none;
+  transform: none;
+}
+.is-announcement .sfx-eyebrow { margin: 0 0 3px; font-size: 10px; }
+.is-announcement .sfx-title { font-size: 18px; line-height: 1.2; letter-spacing: -.02em; }
+.is-announcement .sfx-sub { margin: 3px 0 0; font-size: 12px; }
+.is-announcement .sfx-badge { margin: 4px 0 0; padding: 3px 7px; font-size: 11px; }
+
 .sfx-backdrop {
   position: absolute;
   inset: 0;

@@ -1,7 +1,7 @@
 // Zero-dependency 2D-3D gaming animation, particle FX & cinematic scene transition engine.
 // - #fx-canvas (z-index: 0): subtle 3D-projected floating tabletop geometry behind UI.
 // - #burst-canvas (z-index: 75): crisp confetti, card shards, stars & ripples above UI and transitions.
-// - #scene-fx (z-index: 60): full-screen 2D-3D transitions (create, join, start, round, vote, round-win, round-loss, game-win, game-over, rematch).
+// - #scene-fx (z-index: 60): room entry transitions and in-game announcements.
 
 const REDUCED_QUERY = window.matchMedia('(prefers-reduced-motion: reduce)');
 const PALETTE = ['#c1a9ff', '#e3fa9f', '#ffaeb9', '#9aebc9', '#f8f5ff'];
@@ -483,6 +483,7 @@ export function playTransition(type, meta = {}) {
   };
 
   const cfg = presets[type] || presets.round;
+  const announcement = meta.announcement === true;
 
   const codeMarkup = cfg.code
     ? `<div class="sfx-code" aria-hidden="true">${Array.from(cfg.code).map((c, i) => `<span style="--i:${i}">${esc(c)}</span>`).join('')}</div>`
@@ -509,16 +510,11 @@ export function playTransition(type, meta = {}) {
     ? `<div class="sfx-badge">${esc(cfg.badge)}</div>`
     : '';
 
-  sceneOverlay.className = `scene-fx ${cfg.theme}`;
+  sceneOverlay.className = `scene-fx ${cfg.theme}${announcement ? ' is-announcement' : ''}`;
   sceneOverlay.innerHTML = `
-    <div class="sfx-backdrop"></div>
-    ${doorsMarkup}
-    ${slashMarkup}
-    ${ringMarkup}
-    ${trophyMarkup}
+    ${announcement ? '' : `<div class="sfx-backdrop"></div>${doorsMarkup}${slashMarkup}${ringMarkup}${trophyMarkup}`}
     <div class="sfx-stage">
-      ${deckMarkup}
-      ${shuffleMarkup}
+      ${announcement ? '' : deckMarkup + shuffleMarkup}
       <p class="sfx-eyebrow">${esc(cfg.eyebrow)}</p>
       <h2 class="sfx-title">${esc(cfg.title)}</h2>
       ${codeMarkup}
@@ -565,6 +561,10 @@ export function playTransition(type, meta = {}) {
   transitionTimer = window.setTimeout(() => {
     dismissTransition();
   }, cfg.duration);
+}
+
+export function playAnnouncement(type, meta) {
+  playTransition(type, { ...meta, announcement: true });
 }
 
 // =====================================================================

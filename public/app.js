@@ -1,4 +1,4 @@
-import { initMotion, burstFromElement, playTransition, startSim, stopSim } from './motion.js';
+import { initMotion, burstFromElement, dismissTransition, playAnnouncement, playTransition, startSim, stopSim } from './motion.js';
 
 const app = document.querySelector('#app');
 const landing = app.innerHTML;
@@ -21,7 +21,8 @@ if (invite && seat?.code !== invite) seat = null;
 let state;
 let catalog;
 let busy = false;
-let revision = 0;
+let pollTimer;
+let pollController;
 let rendered = 'home';
 let motionScene = '';
 let revealed = '';
@@ -30,6 +31,10 @@ let fxScene = '';
 let prevSnapshot = null;
 
 const symbols = { create: '+', join: '→' };
+const FAST_POLL_MS = 250;
+const IDLE_POLL_MS = 1000;
+const POLL_TIMEOUT_MS = 5000;
+const RECONNECTING = 'Connection interrupted. Reconnecting…';
 const html = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
@@ -69,9 +74,9 @@ function remember(next) {
   } catch { /* The game still works if storage is disabled. */ }
 }
 
-async function request(action, data) {
+async function request(action, data, signal) {
   const headers = seat ? { 'X-Room': seat.code, 'X-Seat': seat.token } : {};
-  const result = await fetch('/api/' + action, data === undefined ? { headers } : {
+  const result = await fetch('/api/' + action, data === undefined ? { headers, signal } : {
     method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   });
   let payload = {};
@@ -331,7 +336,9 @@ function updateSubmissionCount() {
   if (!count) return;
   const { phase, received } = state.round;
   const total = Math.max(1, state.leaderboard.length);
-  count.textContent = received + ' of ' + state.leaderboard.length + (phase === 'clue' ? ' clues in' : ' votes in');
+  const label = received + ' of ' + state.leaderboard.length + (phase === 'clue' ? ' clues in' : ' votes in');
+  if (count.textContent === label) return;
+  count.textContent = label;
   const bar = document.querySelector('#submission-bar');
   if (bar) bar.style.setProperty('--progress', Math.min(1, received / total).toFixed(3));
 }
@@ -362,7 +369,7 @@ function triggerSceneFx(enteredRoom) {
 
   // Rematch: finished -> lobby
   if (prev.phase === 'finished' && state.phase === 'lobby') {
-    playTransition('rematch', {
+    playAnnouncement('rematch', {
       eyebrow: 'FRESH DECK',
       title: 'Rematch Open',
       sub: catalog.packs.find(p => p.id === state.pack)?.name || 'New category ready',
@@ -378,14 +385,14 @@ function triggerSceneFx(enteredRoom) {
     const winnerText = winners.map(p => state.players.find(pl => pl.id === p.id)?.name || '').filter(Boolean).join(', ');
     const topScore = rankings[0]?.score ?? 0;
     if (iWon) {
-      playTransition('game-win', {
+      playAnnouncement('game-win', {
         eyebrow: 'FIVE ROUNDS COMPLETE',
         title: winners.length === 1 ? 'Victory!' : 'Shared First!',
         sub: `${winnerText} · ${topScore} points`,
         badge: `${topScore} PTS`,
       });
     } else {
-      playTransition('game-over', {
+      playAnnouncement('game-over', {
         eyebrow: 'FIVE ROUNDS COMPLETE',
         title: winners.length === 1 ? `${winnerText} Wins!` : 'Shared First!',
         sub: `${topScore} points · Final leaderboard`,
@@ -399,17 +406,17 @@ function triggerSceneFx(enteredRoom) {
 
   // Starting the game (lobby -> active round 1) or entering final stage
   if (prev.phase === 'lobby' || (prev.stage && prev.stage !== state.stage)) {
-    playTransition('start', {
+    playAnnouncement('start', {
       eyebrow: stageName(),
       title: state.stage === 'final' ? 'Office Final' : 'Round 1',
-      sub: 'Dealing secret words…',
+      sub: 'Your secret word is ready',
     });
     return;
   }
 
   // Advancing to next round (2-5)
   if (state.round.number !== prev.roundNumber && state.round.phase === 'clue') {
-    playTransition('round', {
+    playAnnouncement('round', {
       eyebrow: stageName(),
       title: `Round ${state.round.number}`,
       sub: 'Fresh secret words dealt',
@@ -419,7 +426,7 @@ function triggerSceneFx(enteredRoom) {
 
   // Clues revealed -> voting phase
   if (prev.roundPhase === 'clue' && state.round.phase === 'vote') {
-    playTransition('vote', {
+    playAnnouncement('vote', {
       eyebrow: 'CLUES REVEALED',
       title: 'Vote Now',
       sub: 'Spot the odd word',
@@ -438,7 +445,7 @@ function triggerSceneFx(enteredRoom) {
     const sub = result.caught
       ? (won ? 'Sharp read by the team.' : 'They spotted the odd word.')
       : (won ? 'You fooled the whole table.' : 'The imposter blended right in.');
-    playTransition(won ? 'round-win' : 'round-loss', {
+    playAnnouncement(won ? 'round-win' : 'round-loss', {
       eyebrow: `ROUND ${state.round.number} RESULT`,
       title,
       sub,
@@ -479,38 +486,65 @@ function render(enteredRoom = false) {
 }
 
 function accept(next, enteredRoom = false) {
-  const previousPhase = state?.round?.phase;
+  const phaseChanged = state && (state.phase !== next.phase || state.round?.phase !== next.round?.phase);
   state = next;
   render(enteredRoom);
-  if (enteredRoom || (previousPhase && previousPhase !== next.round?.phase)) window.scrollTo(0, 0);
+  if (enteredRoom || phaseChanged) window.scrollTo(0, 0);
   if (enteredRoom) app.querySelector('h1')?.focus({ preventScroll: true });
 }
 
+function canPoll() {
+  return seat && !busy && !pollController && !document.hidden && navigator.onLine;
+}
+
+function pollInterval() {
+  return state && state.phase !== 'finished' ? FAST_POLL_MS : IDLE_POLL_MS;
+}
+
+function schedulePoll(delay = pollInterval()) {
+  window.clearTimeout(pollTimer);
+  if (canPoll()) pollTimer = window.setTimeout(poll, delay);
+}
+
 async function poll() {
-  if (!seat || busy) return;
-  const version = revision;
+  if (!canPoll()) return;
+  const started = performance.now();
+  const controller = new AbortController();
+  pollController = controller;
+  const timeout = window.setTimeout(() => {
+    controller.abort(new DOMException('State request timed out.', 'TimeoutError'));
+  }, POLL_TIMEOUT_MS);
+  let retry = false;
   try {
-    const next = await request('state');
-    if (version !== revision) return;
+    const next = await request('state', undefined, controller.signal);
+    if (controller.signal.aborted) throw controller.signal.reason;
     accept(next);
+    if (app.querySelector('.error')?.textContent === RECONNECTING) errorMessage('');
   } catch (error) {
-    if (version !== revision) return;
+    if (controller.signal.reason?.name === 'AbortError') return;
     if (error.status === 404) {
       remember(null);
       state = null;
+      dismissTransition();
       page = 'join';
       render();
       errorMessage(error.message);
     } else {
-      errorMessage('Connection interrupted. Reconnecting…');
+      retry = true;
+      errorMessage(RECONNECTING);
     }
+  } finally {
+    window.clearTimeout(timeout);
+    pollController = null;
+    schedulePoll(retry ? IDLE_POLL_MS : Math.max(0, pollInterval() - (performance.now() - started)));
   }
 }
 
 async function act(action, data = {}, control) {
   if (busy) return;
   busy = true;
-  revision++;
+  window.clearTimeout(pollTimer);
+  pollController?.abort();
   errorMessage('');
   const roomEntry = action === 'create' || action === 'join';
   const form = roomEntry ? control?.form : null;
@@ -556,6 +590,7 @@ async function act(action, data = {}, control) {
     } else if (action === 'leave') {
       remember(null);
       state = null;
+      dismissTransition();
       prevSnapshot = null;
       invite = '';
       invitePreview = null;
@@ -583,6 +618,7 @@ async function act(action, data = {}, control) {
       control.focus({ preventScroll: true });
     }
     busy = false;
+    schedulePoll();
   }
 }
 
@@ -703,7 +739,13 @@ try {
     await loadInvitePreview(invite);
   }
   render();
-  setInterval(poll, 1000);
+  document.addEventListener('visibilitychange', () => schedulePoll(0));
+  window.addEventListener('focus', () => schedulePoll(0));
+  window.addEventListener('online', () => schedulePoll(0));
+  window.addEventListener('offline', () => {
+    window.clearTimeout(pollTimer);
+    pollController?.abort();
+  });
 } catch (error) {
   const detail = error?.status ? ` (${error.status}: ${html(error.message)})` : '';
   app.insertAdjacentHTML('afterbegin', `<p class="error" role="alert">Could not connect${detail}. Refresh to try again.</p>`);

@@ -8,11 +8,12 @@ export const roomCodeLength = 12;
 export const roomTtlMs = 2 * 60 * 60 * 1000;
 export const playerTimeoutMs = 2 * 60 * 1000;
 export const modes = {
-  quick: { name: 'Quick Game', min: 3, max: 8 },
-  tournament: { name: 'Office Tournament', min: 9, max: 64 },
+  quick: { name: 'Quick Game', min: 3, max: 6 },
+  tournament: { name: 'Office Tournament', min: 9, max: 10 },
 };
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const CHAT_MESSAGE_LIMIT = 1000;
+const TABLE_MAX_PLAYERS = 8;
+const CHAT_MESSAGES_PER_SEAT = 1000 / 64;
 
 function shuffle(values) {
   const items = [...values];
@@ -329,7 +330,7 @@ export function createGame(clock = Date.now, store = null) {
     if (room.phase === 'active' && room.stage !== 'final') {
       const tableSize = table => table.players.length + (table.waiting?.length ?? 0);
       const table = room.tables
-        .filter(table => table.round.number < roundsPerStage && tableSize(table) < modes.quick.max)
+        .filter(table => table.round.number < roundsPerStage && tableSize(table) < TABLE_MAX_PLAYERS)
         .sort((a, b) => tableSize(a) - tableSize(b))[0];
       if (table) (table.waiting ??= []).push(player);
     }
@@ -422,7 +423,8 @@ export function createGame(clock = Date.now, store = null) {
       if (duplicate.text !== message) fail(409, 'This message ID was already used.');
       return { result: { sequence: duplicate.sequence }, unchanged: true };
     }
-    if (chat.length >= CHAT_MESSAGE_LIMIT) fail(429, 'This room has reached its chat limit.');
+    const limit = Math.floor(modes[room.mode].max * CHAT_MESSAGES_PER_SEAT);
+    if (chat.length >= limit) fail(429, 'This room has reached its chat limit.');
     const last = chat.findLast(entry => entry.playerId === player.id);
     if (last && now - last.sentAt < 500) fail(429, 'Wait a moment before sending another message.');
     const sequence = chat.length + 1;
@@ -466,9 +468,10 @@ export function createGame(clock = Date.now, store = null) {
       } else {
         if (room.phase !== 'lobby') fail(409, 'This game has already started.');
         const { min, max } = modes[room.mode];
-        if (room.players.length < min || room.players.length > max) fail(409, 'Invite more players to start.');
+        if (room.players.length < min) fail(409, 'Invite more players to start.');
+        if (room.players.length > max) fail(409, `This mode allows up to ${max} players.`);
         const players = shuffle(room.players);
-        const size = Math.ceil(players.length / 8);
+        const size = Math.ceil(players.length / TABLE_MAX_PLAYERS);
         const groups = Array.from({ length: size }, () => []);
         players.forEach((p, i) => groups[i % size].push(p));
         room.match++;

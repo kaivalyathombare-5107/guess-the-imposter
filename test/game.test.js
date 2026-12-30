@@ -191,10 +191,15 @@ test('ties and abstentions award the imposter 60; submissions stay private and l
   assert.equal(Object.values(noVotes.round.result.counts).reduce((a, b) => a + b), 0);
 });
 
-for (const [count, finalSize] of [[9, 4], [64, 8]]) {
+for (const [count, finalSize] of [[9, 4], [10, 4]]) {
   test(`${count}-player office tournament seeds a ${finalSize}-seat final with fresh pairs`, () => {
     const room = setup('tournament', count);
+    const preview = room.game.handle('preview', { code: room.code });
+    assert.equal(preview.maxPlayers, 10);
+    assert.equal(preview.open, count < 10);
+    if (count === 10) assert.throws(() => room.game.handle('join', { code: room.code, name: 'Extra' }), { status: 409 });
     room.action(room.seats[0], 'start', {});
+    if (count === 10) assert.throws(() => room.game.handle('join', { code: room.code, name: 'Extra' }), { status: 409 });
     assert.throws(() => room.game.handle('state', {}, { code: room.code, token: 'missing' }), { status: 404 });
     assert.throws(() => room.game.handle('chat', { match: 1, id: 'unseated', text: 'Hello' },
       { code: room.code, token: 'missing' }), { status: 404 });
@@ -257,6 +262,31 @@ for (const [count, finalSize] of [[9, 4], [64, 8]]) {
     assert.throws(() => room.game.handle('chat', message, host), { status: 409 });
   });
 }
+
+test('Quick Game admits six players and rejects a seventh before and after start', () => {
+  const room = setup('quick', 6);
+  const preview = room.game.handle('preview', { code: room.code });
+  assert.equal(preview.maxPlayers, 6);
+  assert.equal(preview.open, false);
+  const join = () => room.game.handle('join', { code: room.code, name: 'Seventh player' });
+  assert.throws(join, { status: 409 });
+  assert.equal(room.action(room.seats[0], 'start').leaderboard.length, 6);
+  assert.throws(join, { status: 409 });
+});
+
+test('chat storage scales with each mode’s seat limit', () => {
+  for (const [mode, count, limit] of [['quick', 3, 93], ['tournament', 9, 156]]) {
+    const room = setup(mode, count);
+    const [host] = room.seats;
+    room.action(host, 'start');
+    for (let index = 0; index < limit; index++) {
+      room.action(host, 'chat', { id: `message-${index}`, text: 'Hello' });
+      room.time(500);
+    }
+    assert.equal(room.state(host).chat.length, limit);
+    assert.throws(() => room.action(host, 'chat', { id: 'extra', text: 'Hello' }), { status: 429 });
+  }
+});
 
 test('rooms use unique 12-character codes and close when the last seat expires', () => {
   const codes = new Set();

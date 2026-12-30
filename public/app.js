@@ -219,7 +219,9 @@ function renderManagedPlayers() {
 
 function lobby(enteredRoom) {
   const mode = catalog.modes[state.mode];
-  const canStart = state.players.length >= mode.min;
+  const canStart = state.players.length >= mode.min && state.players.length <= mode.max;
+  const startCaption = state.players.length > mode.max ? `This mode allows up to ${mode.max} players.`
+    : canStart ? 'Anyone in the room can start.' : `Waiting for at least ${mode.min} players.`;
   const wasPresent = new Set([...app.querySelectorAll('[data-player]')].map(el => el.dataset.player));
   const roster = state.players.map(p => `<li data-player="${p.id}" class="${wasPresent.has(p.id) ? '' : 'arrival'}"><span class="avatar" aria-hidden="true">${html(Array.from(p.name)[0].toUpperCase())}</span>
     <strong class="list-name">${playerName(p.id)}${p.id === state.me ? ' (you)' : ''}</strong>${hostLabel(p)}</li>`).join('');
@@ -241,7 +243,7 @@ function lobby(enteredRoom) {
     <section class="surface"><div class="meta-row"><h2>Players</h2><span class="meta">${state.players.length} / ${mode.max}</span>${manageControl()}</div>
     <ul class="roster">${roster}</ul></section>
     ${button('Start game', 'start', 'primary', !canStart)}
-    <p class="caption" style="margin-top:12px">${canStart ? 'Anyone in the room can start.' : `Waiting for at least ${mode.min} players.`}</p>
+    <p class="caption" style="margin-top:12px">${startCaption}</p>
     <button class="ghost" data-action="leave" style="margin-top:16px">Leave room</button>`, 'ROOM OPEN');
 }
 

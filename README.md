@@ -4,7 +4,7 @@
 
 Your word is **idli**. Sam says **“steamed.”** Jo says **“crispy.”** Did someone get dosa instead?
 
-**One Word Off** is a social deduction game for **3–64 players**. Each person plays on their phone, with a browser and a display name. Choose from everyday themes with familiar Indian English words or play with a work theme.
+**One Word Off** is a social deduction game for **up to 10 players**. Each person plays on their phone, with a browser and a display name. Choose from everyday themes with familiar Indian English words or play with a work theme.
 
 ## Pull up a seat
 
@@ -22,8 +22,8 @@ Players leave immediately when they exit. A seat is also freed after about two m
 
 | Mode | Players | What you play |
 | --- | ---: | --- |
-| Quick Game | 3–8 | One table, five rounds, one leaderboard. |
-| Office Tournament | 9–64 | Parallel five-round qualifiers, then a five-round final with fresh words and scores reset to zero. |
+| Quick Game | 3–6 | One table, five rounds, one leaderboard. |
+| Office Tournament | 9–10 | Parallel five-round qualifiers, then a five-round final with fresh words and scores reset to zero. |
 
 ## Play a round
 
@@ -31,7 +31,7 @@ Players leave immediately when they exit. A seat is also freed after about two m
 
 **Drop a clue.** Type a short hint and lock it in. The table lead taps **Reveal clues** when the table is ready. Every clue appears together.
 
-**Discuss the clues.** Open **Chat** in the bottom-right corner to compare clues with everyone in the room. You can send messages throughout the game. An unread bubble appears when someone sends a message while chat is closed. The table lead taps **Start voting** after discussion.
+**Discuss the clues.** Open **Chat** in the bottom-right corner to compare clues with everyone in the room. Rooms share a budget of 93 messages in Quick Game or 156 in Office Tournament. An unread bubble appears when someone sends a message while chat is closed. The table lead taps **Start voting** after discussion.
 
 **Cast your vote.** Pick the player you think got the odd word. The table lead taps **End voting** to reveal both words, the imposter, and the tally. The game advances after five seconds.
 
@@ -45,7 +45,7 @@ After round five, the leaderboard opens automatically. Highest score wins, and t
 <details>
 <summary><strong>How tournament tables advance</strong></summary>
 
-Each table lead reveals clues and opens and ends voting. The final starts after all tables finish qualifying. With two or three tables, the top two players at each table advance. With four or more tables, each table sends its winner. A random order drawn before play breaks ties at the qualifying cutoff.
+Each table lead reveals clues and opens and ends voting. The final starts after both tables finish qualifying. The top two players from each table advance. A random order drawn before play breaks ties at the qualifying cutoff.
 
 </details>
 

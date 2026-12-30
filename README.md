@@ -12,6 +12,8 @@ Your word is **idli**. Sam says **“steamed.”** Jo says **“crispy.”** Did
 2. Everyone else opens the invite link or chooses **Join Room** and enters the twelve-character room code.
 3. Once enough players have joined, anyone in the room can tap **Start game**. Keep your phone to yourself for the reveal.
 
+Choose **Random** to mix word pairs from all the everyday themes.
+
 Players can join an active room if there’s space. They can use room chat right away and join the next round when a table has a seat. During the tournament final or when no table can take another player, they can chat and wait for the next game.
 
 Players leave immediately when they exit. A seat is also freed after about two minutes without a connection. If the table lead leaves, another player takes over. If the imposter leaves before results, the game skips that round without awarding points.

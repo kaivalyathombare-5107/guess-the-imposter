@@ -22,6 +22,16 @@ const work = [
   ['operations', 'Operations', '⊞', 'inventory/catalog,warehouse/depot,vendor/supplier,shipment/delivery,dispatch/pickup,route/schedule,batch/lot,pallet/crate,barcode/label,checklist/procedure,inspection/audit,stockroom/showroom,lead time/cycle time,capacity/throughput,return/exchange,order/request'],
 ];
 
-export const packs = new Map(Object.entries({ everyday, work }).flatMap(([group, categories]) =>
+const themedPacks = Object.entries({ everyday, work }).flatMap(([group, categories]) =>
   categories.map(([id, name, icon, words]) =>
-    [id, { id, name, icon, group, pairs: words.split(',').map(pair => pair.split('/')) }])));
+    [id, { id, name, icon, group, pairs: words.split(',').map(pair => pair.split('/')) }]));
+
+const random = {
+  id: 'random',
+  name: 'Random',
+  icon: '↻',
+  group: 'everyday',
+  pairs: themedPacks.flatMap(([, pack]) => pack.group === 'everyday' ? pack.pairs : []),
+};
+
+export const packs = new Map([[random.id, random], ...themedPacks]);

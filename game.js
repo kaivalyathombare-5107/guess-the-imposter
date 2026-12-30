@@ -2,6 +2,8 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { packs } from './packs.js';
 
 export const roundsPerStage = 5;
+export const roomCodeLength = 12;
+export const roomTtlMs = 2 * 60 * 60 * 1000;
 export const modes = {
   quick: { name: 'Quick Game', min: 3, max: 8 },
   tournament: { name: 'Office Tournament', min: 9, max: 64 },
@@ -191,7 +193,7 @@ export function createGame(clock = Date.now) {
       if (rooms.size >= 500) fail(503, 'All rooms are in use. Try again later.');
       const settings = configure(data);
       let code;
-      do { code = Array.from({ length: 5 }, () => alphabet[randomInt(alphabet.length)]).join(''); }
+      do { code = Array.from({ length: roomCodeLength }, () => alphabet[randomInt(alphabet.length)]).join(''); }
       while (rooms.has(code));
       const room = { ...settings, code, phase: 'lobby', players: [], tables: [], qualifiers: [], match: 0 };
       rooms.set(code, room);
@@ -264,7 +266,7 @@ export function createGame(clock = Date.now) {
   function tick() {
     const now = clock();
     for (const room of rooms.values()) {
-      if (now - room.touched > 3 * 60 * 60 * 1000) {
+      if (now - room.touched > roomTtlMs) {
         rooms.delete(room.code);
       }
     }

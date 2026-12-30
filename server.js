@@ -101,7 +101,7 @@ export async function handleRequest(req, res) {
     res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-cache' });
     return res.end(content);
   }
-  if (req.method === 'GET' && /^\/(?:join|room)\/[A-Za-z0-9]{1,8}\/?$/i.test(path)) {
+  if (req.method === 'GET' && /^\/(?:join|room)\/[A-Za-z0-9]{1,12}\/?$/i.test(path)) {
     const [type, content] = loadAsset('/');
     res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-cache' });
     return res.end(content);

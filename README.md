@@ -9,7 +9,7 @@ Your clue is **“split.”** Sam writes **“merge.”** Jo writes **“copy.�
 ## Pull up a seat
 
 1. One player chooses **Create Room**, picks a profession or topic, and selects a game mode.
-2. Everyone else opens the invite link or chooses **Join Room** and enters the five-character room code.
+2. Everyone else opens the invite link or chooses **Join Room** and enters the twelve-character room code.
 3. Once the team is in, the host taps **Start game**. Keep your phone to yourself for the reveal.
 
 | Mode | Players | What you play |
@@ -49,7 +49,7 @@ npm start
 
 Open `http://localhost:3000` on the host computer. On phones connected to the same trusted network, open the host’s LAN address and port, for example `http://192.168.1.42:3000`. Use your computer’s actual IP address. Open that address on the host as well if you want **Copy invite link** to produce a link the phones can reach.
 
-For remote teams, run one Node.js instance at a shared HTTPS address. The server listens on all interfaces and uses port `3000` by default. Set `PORT` to choose another port. Rooms live in memory and expire after three hours of inactivity or a server restart.
+For remote teams, run one Node.js instance at a shared HTTPS address. The server listens on all interfaces and uses port `3000` by default. Set `PORT` to choose another port. Rooms live in memory and expire after two hours of inactivity or a server restart.
 
 ## Inside the deck
 

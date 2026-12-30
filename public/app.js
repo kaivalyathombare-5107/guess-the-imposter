@@ -6,9 +6,9 @@ const help = document.querySelector('#help');
 
 function readInvite() {
   const query = (new URLSearchParams(location.search).get('room') || '').trim();
-  const pathMatch = location.pathname.match(/^\/(?:join|room)\/([A-Za-z0-9]{1,8})\/?$/i);
+  const pathMatch = location.pathname.match(/^\/(?:join|room)\/([A-Za-z0-9]{1,12})\/?$/i);
   const raw = query || pathMatch?.[1] || '';
-  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
 }
 
 let invite = readInvite();
@@ -146,13 +146,13 @@ function inviteScreen() {
 function entryForm() {
   const create = page === 'create';
   return shell(create ? 'Create a room' : 'Join a room',
-    create ? 'Choose what your team will play.' : 'Enter the five-character code from your host.',
+    create ? 'Choose what your team will play.' : 'Enter the twelve-character code from your host.',
     `<form class="surface room-entry-form" data-form="${page}">
       <label class="field">Your name<input name="name" required maxlength="24" autocomplete="nickname" placeholder="e.g. Sam"></label>
       ${create ? `<label class="field">Profession or topic<select name="pack">${packOptions('software')}</select></label>
       <label class="field">Game mode<select name="mode">${Object.entries(catalog.modes).map(([id, mode]) =>
         `<option value="${html(id)}">${html(mode.name)} · ${mode.min}–${mode.max} players</option>`).join('')}</select></label>` :
-      `<label class="field">Room code<input class="code-field" name="code" required minlength="5" maxlength="5" value="${html(invite)}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCDE"></label>`}
+      `<label class="field">Room code<input class="code-field" name="code" required minlength="12" maxlength="12" value="${html(invite)}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD1234EFGH"></label>`}
       <button class="button primary room-submit" type="submit"><span class="room-submit-label">${create ? 'Create Room' : 'Join Room'}</span><span class="room-submit-icon" aria-hidden="true">${symbols[page]}</span></button>
     </form>
     <p class="sr-only" role="status"></p>`, create ? 'HOST A GAME' : 'TAKE YOUR SEAT', true);

@@ -409,29 +409,29 @@ h1, h2, p { margin-top: 0; }
   box-shadow: 0 0 0 3px #e3fa9f1f;
 }
 input::placeholder { color: #a79bb6; }
-.code-field { text-transform: uppercase; letter-spacing: .18em; font-family: ui-monospace, monospace; }
-.code-display { font: 850 clamp(32px, 11vw, 60px)/1.1 ui-monospace, monospace; letter-spacing: .14em; color: var(--lime); margin: 8px 0 17px; }
+.code-field { text-transform: uppercase; letter-spacing: .1em; font-family: ui-monospace, monospace; }
+.code-display { font: 850 clamp(24px, 7vw, 44px)/1.15 ui-monospace, monospace; letter-spacing: .1em; color: var(--lime); margin: 8px 0 17px; overflow-wrap: anywhere; }
 
-/* 3D Flipping Room Code Tiles */
+/* 3D Flipping Room Code Tiles (6 × 2 grid for 12-character codes) */
 .code-board {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 8px;
   margin: 10px 0 18px;
   perspective: 700px;
 }
 .code-tile {
-  flex: 1;
   min-width: 0;
   aspect-ratio: 1 / 1.12;
-  max-height: 76px;
+  max-height: 68px;
   display: grid;
   place-items: center;
-  border-radius: 11px;
+  border-radius: 10px;
   background: linear-gradient(180deg, #2d2444, #1b1529);
   border: 1px solid #5a4878;
   box-shadow: 0 5px 0 #100b1d, 0 12px 22px #0906137a, inset 0 1px 0 #ffffff1c;
   color: var(--lime);
-  font: 900 clamp(24px, 7.5vw, 42px)/1 ui-monospace, monospace;
+  font: 900 clamp(20px, 5.5vw, 32px)/1 ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
   transition: transform .26s var(--ease-spring), border-color .22s ease;
 }
@@ -806,11 +806,18 @@ dialog li + li { margin-top: 8px; }
   .room-entry-form { animation: panel-unfold .4s var(--ease-spring) both; }
   .room-entry-form[aria-busy="true"] .room-submit-icon { animation: room-spinner .62s linear infinite; }
   .room-pass-reveal { animation: panel-unfold .44s var(--ease-spring) both; }
-  .room-pass-reveal .code-tile { animation: tile-flip-in .52s var(--ease-spring) backwards; }
-  .room-pass-reveal .code-tile:nth-child(2) { animation-delay: .06s; }
-  .room-pass-reveal .code-tile:nth-child(3) { animation-delay: .12s; }
-  .room-pass-reveal .code-tile:nth-child(4) { animation-delay: .18s; }
-  .room-pass-reveal .code-tile:nth-child(5) { animation-delay: .24s; }
+  .room-pass-reveal .code-tile { animation: tile-flip-in .48s var(--ease-spring) backwards; }
+  .room-pass-reveal .code-tile:nth-child(2) { animation-delay: .03s; }
+  .room-pass-reveal .code-tile:nth-child(3) { animation-delay: .06s; }
+  .room-pass-reveal .code-tile:nth-child(4) { animation-delay: .09s; }
+  .room-pass-reveal .code-tile:nth-child(5) { animation-delay: .12s; }
+  .room-pass-reveal .code-tile:nth-child(6) { animation-delay: .15s; }
+  .room-pass-reveal .code-tile:nth-child(7) { animation-delay: .18s; }
+  .room-pass-reveal .code-tile:nth-child(8) { animation-delay: .21s; }
+  .room-pass-reveal .code-tile:nth-child(9) { animation-delay: .24s; }
+  .room-pass-reveal .code-tile:nth-child(10) { animation-delay: .27s; }
+  .room-pass-reveal .code-tile:nth-child(11) { animation-delay: .30s; }
+  .room-pass-reveal .code-tile:nth-child(12) { animation-delay: .33s; }
 
   /* Secret Word Shimmer when face-down */
   .secret-flip:not(.is-open) .secret-front::before {
@@ -1144,24 +1151,25 @@ dialog li + li { margin-top: 8px; }
   color: var(--muted);
 }
 
-/* 3D Code Lock-in Tiles */
+/* 3D Code Lock-in Tiles (6 × 2 grid for 12-character codes) */
 .sfx-code {
-  display: inline-flex;
-  gap: 8px;
+  display: inline-grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  width: min(100%, 348px);
   margin-top: 18px;
   perspective: 700px;
 }
 .sfx-code span {
-  width: clamp(40px, 11vw, 56px);
-  height: clamp(48px, 13vw, 66px);
+  aspect-ratio: 1 / 1.15;
   display: grid;
   place-items: center;
-  border-radius: 12px;
+  border-radius: 10px;
   background: linear-gradient(180deg, #32274c, #1c152b);
   border: 1px solid var(--accent);
-  box-shadow: 0 6px 0 #0e0a1a, 0 14px 30px var(--accent-soft);
+  box-shadow: 0 5px 0 #0e0a1a, 0 12px 24px var(--accent-soft);
   color: var(--accent);
-  font: 900 clamp(22px, 6vw, 34px)/1 ui-monospace, monospace;
+  font: 900 clamp(18px, 5vw, 28px)/1 ui-monospace, monospace;
 }
 
 .sfx-badge {
@@ -1305,7 +1313,7 @@ dialog li + li { margin-top: 8px; }
   .scene-fx .sfx-eyebrow { animation: sfx-rise .36s var(--ease-out-expo) .08s both; }
   .scene-fx .sfx-title { animation: sfx-slam .48s var(--ease-spring) .1s both; }
   .scene-fx .sfx-sub { animation: sfx-rise .4s var(--ease-out-expo) .24s both; }
-  .scene-fx .sfx-code span { animation: tile-flip-in .48s var(--ease-spring) calc(.16s + var(--i) * .065s) backwards; }
+  .scene-fx .sfx-code span { animation: tile-flip-in .42s var(--ease-spring) calc(.14s + var(--i) * .035s) backwards; }
   .scene-fx .sfx-badge { animation: sfx-badge-pop .52s var(--ease-spring) .22s both; }
 
   .scene-fx.is-leaving .sfx-stage { animation: sfx-stage-out .26s ease-in forwards; }

@@ -186,3 +186,19 @@ for (const [count, finalSize] of [[9, 4], [64, 8]]) {
     assert.equal(room.state(eliminated).qualified, false);
   });
 }
+
+test('rooms use unique 12-character codes and expire after two hours of inactivity', () => {
+  const codes = new Set();
+  for (let i = 0; i < 20; i++) {
+    const room = setup('quick', 1);
+    assert.match(room.code, /^[A-HJ-NP-Z2-9]{12}$/);
+    assert.equal(codes.has(room.code), false);
+    codes.add(room.code);
+  }
+  const room = setup('quick', 1);
+  room.time(2 * 60 * 60 * 1000);
+  assert.equal(room.state(room.seats[0]).code, room.code);
+  room.time(2 * 60 * 60 * 1000 + 1);
+  assert.throws(() => room.state(room.seats[0]), { status: 404 });
+});
+

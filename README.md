@@ -1,21 +1,59 @@
 # One Word Off
 
-A mobile-browser social deduction game for 3–64 colleagues. The host picks a profession or topic, shares a room code, and starts the game. Phones only need a browser and a display name.
+![Three secret cards fan out. Two say BRANCH. The third flips over to reveal FORK.](docs/card-reveal.gif)
 
-## Run
+Your clue is **“split.”** Sam writes **“merge.”** Jo writes **“copy.”** You all sound like you work in software. But did you all get the same word?
 
-Requires Node.js 20 or later. There are no package dependencies.
+**One Word Off** is a social deduction game for **3–64 coworkers**. Each person plays on their phone, with a browser and a display name. Pick a pack your team knows well enough to bluff about.
+
+## Pull up a seat
+
+1. One player chooses **Create Room**, picks a profession or topic, and selects a game mode.
+2. Everyone else opens the invite link or chooses **Join Room** and enters the five-character room code.
+3. Once the team is in, the host taps **Start game**. Keep your phone to yourself for the reveal.
+
+| Mode | Players | What you play |
+| --- | ---: | --- |
+| Quick Game | 3–8 | One table, five rounds, one leaderboard. |
+| Office Tournament | 9–64 | Parallel five-round qualifiers, then a five-round final with fresh words and scores reset to zero. |
+
+## Play a round
+
+**Reveal your word.** Most players see the same word. One gets a related word from the same pack. Everyone sees the same kind of card, so even the imposter has to read the room.
+
+**Drop a clue.** Type a short hint and lock it in. The host taps **Reveal clues** when the table is ready. Every clue appears together.
+
+**Cast your vote.** Pick the player you think got the odd word. The host taps **End voting** to reveal both words, the imposter, and the tally. Take a moment to argue about that “copy” clue before tapping **Next round**.
+
+| When the votes are in | Who scores? |
+| --- | --- |
+| The imposter gets more votes than any other player | Every other player earns **20 points**, including anyone who guessed wrong. |
+| Someone else leads, the lead is tied, or nobody votes | The imposter earns **60 points**. |
+
+After round five, choose **Show leaderboard**. Highest score wins, and tied scores share a rank.
+
+<details>
+<summary><strong>How tournament tables advance</strong></summary>
+
+Each table has a lead who moves play forward manually. With two or three tables, the top two players at each table advance. With four or more tables, each table sends its winner. A random order drawn before play breaks ties at the qualifying cutoff.
+
+</details>
+
+## Host it yourself
+
+From the project directory, run the game with **Node.js 20 or later**. The server and browser client use built-in features and need no package installation.
 
 ```sh
 npm start
 ```
 
-The server listens on all interfaces on port 3000 by default. Set `PORT` to override the port. For play across phones on the same trusted network, open the server computer's LAN address with that port on each phone. For remote teams, deploy a single Node.js instance behind a shared HTTPS address. Rooms live in memory and expire after three hours of inactivity or when the server restarts.
+Open `http://localhost:3000` on the host computer. On phones connected to the same trusted network, open the host’s LAN address and port, for example `http://192.168.1.42:3000`. Use your computer’s actual IP address. Open that address on the host as well if you want **Copy invite link** to produce a link the phones can reach.
 
-## Rules
+For remote teams, run one Node.js instance at a shared HTTPS address. The server listens on all interfaces and uses port `3000` by default. Set `PORT` to choose another port. Rooms live in memory and expire after three hours of inactivity or a server restart.
 
-Pick Quick Game for 3–8 players, or Office Tournament for 9–64. Each round gives one player a related but different word. Players type a clue, then vote for another player. The host advances each phase manually. At tournament tables without the host, a designated table lead advances the round. A sole plurality catches the imposter and awards every other player 20 points. Otherwise, the imposter earns 60. Tied final scores share a rank.
+## Inside the deck
 
-Tournament qualifiers take place at balanced tables. The top two per table advance when there are two or three tables. With four or more tables, one per table advances. A seed drawn before play breaks ties at the cutoff. The final starts at zero and uses fresh words. Every stage has five rounds.
-
-Run the automated checks with `npm test`.
+- [Word packs](packs.js) holds the eight themed packs and their word pairs.
+- [Game rules](game.js) handles private words, locked votes, scoring, and tournament progression.
+- [Browser client](public/app.js) and [styles](public/style.css) run the mobile screens, card reveals, and reduced-motion support.
+- [Game tests](test/game.test.js) cover the three-player minimum, five-round matches, ties, private submissions, and tournament finals. Run them with `npm test`.

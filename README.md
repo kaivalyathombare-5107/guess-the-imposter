@@ -49,7 +49,7 @@ npm start
 
 Open `http://localhost:3000` on the host computer. On phones connected to the same trusted network, open the host’s LAN address and port, for example `http://192.168.1.42:3000`. Use your computer’s actual IP address. Open that address on the host as well if you want **Copy invite link** to produce a link the phones can reach.
 
-For remote teams, run one Node.js instance at a shared HTTPS address. The server listens on all interfaces and uses port `3000` by default. Set `PORT` to choose another port. Rooms live in memory and expire after two hours of inactivity or a server restart.
+For remote teams, run one Node.js instance at a shared HTTPS address. The server listens on all interfaces and uses port `3000` by default. Set `PORT` to choose another port. Rooms expire after two hours of inactivity or a server restart when running in memory. For Vercel deployments, connect **Upstash Redis** in Vercel Storage (`UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`, or `KV_REST_API_URL` and `KV_REST_API_TOKEN`) so rooms persist across serverless instances.
 
 ## Inside the deck
 

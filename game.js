@@ -121,7 +121,112 @@ function roundView(table, player) {
   return view;
 }
 
-export function createGame(clock = Date.now) {
+function serializeRound(round) {
+  if (!round) return null;
+  const out = {
+    number: round.number,
+    common: round.common,
+    odd: round.odd,
+    imposter: round.imposter,
+    phase: round.phase,
+    clues: round.clues ? Object.fromEntries(round.clues) : {},
+    votes: round.votes ? Object.fromEntries(round.votes) : {},
+  };
+  if (round.caught !== undefined) out.caught = round.caught;
+  if (round.counts) out.counts = Object.fromEntries(round.counts);
+  if (round.awards) out.awards = Object.fromEntries(round.awards);
+  return out;
+}
+
+function deserializeRound(data) {
+  if (!data) return null;
+  const round = {
+    number: data.number,
+    common: data.common,
+    odd: data.odd,
+    imposter: data.imposter,
+    phase: data.phase,
+    clues: new Map(Object.entries(data.clues || {})),
+    votes: new Map(Object.entries(data.votes || {})),
+  };
+  if (data.caught !== undefined) round.caught = data.caught;
+  if (data.counts) round.counts = new Map(Object.entries(data.counts));
+  if (data.awards) round.awards = new Map(Object.entries(data.awards));
+  return round;
+}
+
+function serializeTable(table) {
+  return {
+    number: table.number,
+    playerIds: table.players.map(p => p.id),
+    leadId: table.lead.id,
+    rotationIds: table.rotation.map(p => p.id),
+    scores: Object.fromEntries(table.scores),
+    seed: Object.fromEntries(table.seed),
+    pairs: table.pairs,
+    round: serializeRound(table.round),
+  };
+}
+
+function deserializeTable(data, playerById) {
+  return {
+    number: data.number,
+    players: data.playerIds.map(id => playerById.get(id)).filter(Boolean),
+    lead: playerById.get(data.leadId),
+    rotation: data.rotationIds.map(id => playerById.get(id)).filter(Boolean),
+    scores: new Map(Object.entries(data.scores || {})),
+    seed: new Map(Object.entries(data.seed || {})),
+    pairs: data.pairs || [],
+    round: deserializeRound(data.round),
+  };
+}
+
+export function serializeRoom(room) {
+  const out = {
+    code: room.code,
+    mode: room.mode,
+    pack: room.pack,
+    phase: room.phase,
+    match: room.match,
+    touched: room.touched,
+    players: room.players.map(({ id, token, name }) => ({ id, token, name })),
+    tables: room.tables.map(serializeTable),
+    qualifiers: room.qualifiers.map(serializeTable),
+  };
+  if (room.stage !== undefined) out.stage = room.stage;
+  if (room.deck) out.deck = room.deck;
+  if (room.finalists) out.finalists = [...room.finalists];
+  return out;
+}
+
+export function deserializeRoom(data) {
+  const players = (data.players || []).map(({ id, token, name }) => ({ id, token, name }));
+  const playerById = new Map(players.map(p => [p.id, p]));
+  const room = {
+    code: data.code,
+    mode: data.mode,
+    pack: data.pack,
+    phase: data.phase,
+    match: data.match,
+    touched: data.touched,
+    players,
+    tables: (data.tables || []).map(t => deserializeTable(t, playerById)),
+    qualifiers: (data.qualifiers || []).map(t => deserializeTable(t, playerById)),
+  };
+  if (data.stage !== undefined) room.stage = data.stage;
+  if (data.deck) room.deck = data.deck;
+  if (data.finalists) room.finalists = new Set(data.finalists);
+  return room;
+}
+
+function generateCode() {
+  return Array.from({ length: roomCodeLength }, () => alphabet[randomInt(alphabet.length)]).join('');
+}
+
+const TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+const MAX_CAS_RETRIES = 6;
+
+export function createGame(clock = Date.now, store = null) {
   const rooms = new Map();
 
   function locate(code) {
@@ -158,59 +263,44 @@ export function createGame(clock = Date.now) {
     return { mode: data.mode, pack: data.pack };
   }
 
-  function handle(action, data = {}, session = {}) {
-    const now = clock();
-    if (action === 'catalog') return {
-      modes, packs: [...packs.values()].map(({ id, name, icon }) => ({ id, name, icon })),
+  function previewPayload(room) {
+    if (!room) fail(404, 'Room not found. Check the link or code and try again.');
+    const packInfo = packs.get(room.pack);
+    const modeInfo = modes[room.mode];
+    return {
+      code: room.code,
+      mode: room.mode,
+      modeName: modeInfo.name,
+      pack: room.pack,
+      packName: packInfo.name,
+      phase: room.phase,
+      playerCount: room.players.length,
+      maxPlayers: modeInfo.max,
+      hostName: room.players[0]?.name ?? 'Host',
+      open: room.phase === 'lobby' && room.players.length < modeInfo.max,
     };
-    if (action === 'preview') {
-      const room = locate(data.code);
-      if (!room) fail(404, 'Room not found. Check the link or code and try again.');
-      const packInfo = packs.get(room.pack);
-      const modeInfo = modes[room.mode];
-      return {
-        code: room.code,
-        mode: room.mode,
-        modeName: modeInfo.name,
-        pack: room.pack,
-        packName: packInfo.name,
-        phase: room.phase,
-        playerCount: room.players.length,
-        maxPlayers: modeInfo.max,
-        hostName: room.players[0]?.name ?? 'Host',
-        open: room.phase === 'lobby' && room.players.length < modeInfo.max,
-      };
-    }
-    if (action === 'create' || action === 'join') {
-      const name = clean(data.name, 24, 'Enter a name of 1–24 characters.');
-      if (action === 'join') {
-        const room = locate(data.code);
-        if (!room) fail(404, 'Room not found. Check the code and try again.');
-        if (room.phase !== 'lobby') fail(409, 'This game has started. Ask the host when the next game opens.');
-        if (room.players.length >= modes[room.mode].max) fail(409, 'This room is full.');
-        return add(room, name, now);
-      }
-      if (rooms.size >= 500) fail(503, 'All rooms are in use. Try again later.');
-      const settings = configure(data);
-      let code;
-      do { code = Array.from({ length: roomCodeLength }, () => alphabet[randomInt(alphabet.length)]).join(''); }
-      while (rooms.has(code));
-      const room = { ...settings, code, phase: 'lobby', players: [], tables: [], qualifiers: [], match: 0 };
-      rooms.set(code, room);
-      return add(room, name, now);
-    }
+  }
 
-    const room = locate(session.code);
+  function applyJoin(room, data, now) {
+    const name = clean(data.name, 24, 'Enter a name of 1–24 characters.');
+    if (!room) fail(404, 'Room not found. Check the code and try again.');
+    if (room.phase !== 'lobby') fail(409, 'This game has started. Ask the host when the next game opens.');
+    if (room.players.length >= modes[room.mode].max) fail(409, 'This room is full.');
+    return add(room, name, now);
+  }
+
+  function applyMemberAction(room, action, data, session, now) {
     const player = room?.players.find(p => p.token === session.token);
     if (!player) fail(404, 'Your seat expired. Create or join another room.');
     room.touched = now;
 
     if (action === 'leave') {
+      let deleted = false;
       if (room.phase === 'lobby' || room.phase === 'finished') {
         room.players = room.players.filter(p => p !== player);
-        if (!room.players.length) rooms.delete(room.code);
+        if (!room.players.length) deleted = true;
       }
-      return {};
+      return { result: {}, deleted };
     }
 
     if (action === 'start' || action === 'rematch') {
@@ -260,10 +350,89 @@ export function createGame(clock = Date.now) {
       }
     }
 
-    return view(room, player);
+    return { result: view(room, player), deleted: false };
+  }
+
+  function handle(action, data = {}, session = {}) {
+    const now = clock();
+    if (action === 'catalog') return {
+      modes, packs: [...packs.values()].map(({ id, name, icon }) => ({ id, name, icon })),
+    };
+    if (action === 'preview') return previewPayload(locate(data.code));
+    if (action === 'create') {
+      const name = clean(data.name, 24, 'Enter a name of 1–24 characters.');
+      if (rooms.size >= 500) fail(503, 'All rooms are in use. Try again later.');
+      const settings = configure(data);
+      let code;
+      do { code = generateCode(); } while (rooms.has(code));
+      const room = { ...settings, code, phase: 'lobby', players: [], tables: [], qualifiers: [], match: 0 };
+      rooms.set(code, room);
+      return add(room, name, now);
+    }
+    if (action === 'join') return applyJoin(locate(data.code), data, now);
+
+    const room = locate(session.code);
+    const { result, deleted } = applyMemberAction(room, action, data, session, now);
+    if (deleted) rooms.delete(room.code);
+    return result;
+  }
+
+  async function handleAsync(action, data = {}, session = {}) {
+    if (!store) return handle(action, data, session);
+    const now = clock();
+    if (action === 'catalog') return {
+      modes, packs: [...packs.values()].map(({ id, name, icon }) => ({ id, name, icon })),
+    };
+    if (action === 'preview') {
+      const entry = await store.get(data.code);
+      return previewPayload(entry ? deserializeRoom(entry.data) : null);
+    }
+    if (action === 'create') {
+      const name = clean(data.name, 24, 'Enter a name of 1–24 characters.');
+      const settings = configure(data);
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const code = generateCode();
+        const room = { ...settings, code, phase: 'lobby', players: [], tables: [], qualifiers: [], match: 0 };
+        const result = add(room, name, now);
+        if (await store.create(code, serializeRoom(room))) return result;
+      }
+      fail(503, 'Could not allocate a unique room code. Try again.');
+    }
+    if (action === 'state') {
+      const entry = await store.get(session.code);
+      const room = entry ? deserializeRoom(entry.data) : null;
+      const player = room?.players.find(p => p.token === session.token);
+      if (!player) fail(404, 'Your seat expired. Create or join another room.');
+      if (now - room.touched >= TOUCH_INTERVAL_MS) {
+        room.touched = now;
+        await store.replace(room.code, entry.version, serializeRoom(room)).catch(() => {});
+      }
+      return view(room, player);
+    }
+
+    const roomCode = action === 'join' ? data.code : session.code;
+    for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
+      const entry = await store.get(roomCode);
+      const room = entry ? deserializeRoom(entry.data) : null;
+      if (action === 'join') {
+        const result = applyJoin(room, data, now);
+        if (await store.replace(room.code, entry.version, serializeRoom(room))) return result;
+      } else {
+        const { result, deleted } = applyMemberAction(room, action, data, session, now);
+        const committed = deleted
+          ? await store.remove(room.code, entry.version)
+          : await store.replace(room.code, entry.version, serializeRoom(room));
+        if (committed) return result;
+      }
+    }
+    fail(409, 'Busy room — please try that again.');
   }
 
   function tick() {
+    if (store) {
+      store.tick();
+      return;
+    }
     const now = clock();
     for (const room of rooms.values()) {
       if (now - room.touched > roomTtlMs) {
@@ -272,5 +441,5 @@ export function createGame(clock = Date.now) {
     }
   }
 
-  return { handle, tick };
+  return { handle, handleAsync, tick };
 }

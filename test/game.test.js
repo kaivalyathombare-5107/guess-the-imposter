@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame } from '../game.js';
+import { createGame, serializeRoom, deserializeRoom, roomTtlMs } from '../game.js';
+import { createMemoryStore, createUpstashStore } from '../store.js';
 
 function setup(mode, count) {
   let now = 1000;
@@ -201,4 +202,104 @@ test('rooms use unique 12-character codes and expire after two hours of inactivi
   room.time(2 * 60 * 60 * 1000 + 1);
   assert.throws(() => room.state(room.seats[0]), { status: 404 });
 });
+
+test('shared store persists rooms across separate game instances and retries concurrent writes', async () => {
+  let now = 1000;
+  const store = createMemoryStore({ ttlMs: roomTtlMs, clock: () => now });
+  const instanceA = createGame(() => now, store);
+  const instanceB = createGame(() => now, store);
+
+  const created = await instanceA.handleAsync('create', { name: 'Host', pack: 'software', mode: 'quick' });
+  const code = created.state.code;
+  const seats = [{ code, token: created.token }];
+
+  // Simulate players joining concurrently across two separate serverless instances.
+  const joins = await Promise.all([
+    instanceB.handleAsync('join', { code, name: 'Player 2' }),
+    instanceA.handleAsync('join', { code, name: 'Player 3' }),
+    instanceB.handleAsync('join', { code, name: 'Player 4' }),
+  ]);
+  for (const j of joins) seats.push({ code, token: j.token });
+
+  const hostState = await instanceB.handleAsync('state', {}, seats[0]);
+  assert.equal(hostState.players.length, 4);
+
+  const preview = await instanceA.handleAsync('preview', { code });
+  assert.equal(preview.playerCount, 4);
+  assert.equal(preview.open, true);
+
+  // Start on instance B, read and submit clues concurrently across A and B.
+  await instanceB.handleAsync('start', {}, seats[0]);
+  const snapshots = await Promise.all(seats.map((seat, i) =>
+    (i % 2 === 0 ? instanceA : instanceB).handleAsync('state', {}, seat)));
+  await Promise.all(snapshots.map((s, i) =>
+    (i % 2 === 0 ? instanceB : instanceA).handleAsync('clue', {
+      stage: s.stage, match: s.match, round: s.round.number, phase: 'clue', clue: 'Hint ' + i,
+    }, seats[i])));
+
+  const afterClues = await instanceA.handleAsync('state', {}, seats[0]);
+  assert.equal(afterClues.round.received, 4);
+
+  // Verify TTL expiration via shared store.
+  now += roomTtlMs + 1;
+  await assert.rejects(() => instanceA.handleAsync('state', {}, seats[0]), { status: 404 });
+});
+
+test('upstash store sends atomic SET NX and Lua CAS commands with 2-hour TTL', async () => {
+  const calls = [];
+  const mem = new Map();
+  const fakeFetch = async (_url, init) => {
+    const args = JSON.parse(init.body);
+    calls.push(args);
+    const [cmd, key, ...rest] = args;
+    if (cmd === 'GET') return { ok: true, json: async () => ({ result: mem.get(key) ?? null }) };
+    if (cmd === 'SET') {
+      if (rest.includes('NX') && mem.has(key)) return { ok: true, json: async () => ({ result: null }) };
+      mem.set(key, rest[0]);
+      return { ok: true, json: async () => ({ result: 'OK' }) };
+    }
+    if (cmd === 'EVAL') {
+      const targetKey = rest[1];
+      const expectedVer = rest[2];
+      const cur = mem.get(targetKey);
+      if (args[1].includes('DEL')) {
+        if (!cur) return { ok: true, json: async () => ({ result: 1 }) };
+        if (cur.split('\n')[0] !== expectedVer) return { ok: true, json: async () => ({ result: 0 }) };
+        mem.delete(targetKey);
+        return { ok: true, json: async () => ({ result: 1 }) };
+      }
+      if (!cur || cur.split('\n')[0] !== expectedVer) return { ok: true, json: async () => ({ result: 0 }) };
+      mem.set(targetKey, rest[3]);
+      return { ok: true, json: async () => ({ result: 1 }) };
+    }
+    throw new Error('Unexpected command: ' + cmd);
+  };
+
+  const store = createUpstashStore({
+    url: 'https://fake.upstash.io/',
+    token: 'test-token',
+    ttlMs: roomTtlMs,
+    fetchImpl: fakeFetch,
+  });
+  const instA = createGame(Date.now, store);
+  const instB = createGame(Date.now, store);
+
+  const created = await instA.handleAsync('create', { name: 'Alice', pack: 'design', mode: 'quick' });
+  const joined = await instB.handleAsync('join', { code: created.state.code, name: 'Bob' });
+  const seen = await instA.handleAsync('state', {}, { code: created.state.code, token: created.token });
+  assert.equal(seen.players.length, 2);
+
+  // Confirm TTL is 7200s on SET and CAS EVAL.
+  const setCall = calls.find(c => c[0] === 'SET');
+  assert.equal(setCall[4], '7200');
+  const evalCall = calls.find(c => c[0] === 'EVAL');
+  assert.equal(evalCall[6], '7200');
+
+  // Roundtrip serialize/deserialize preserves valid room structure.
+  const env = await store.get(created.state.code);
+  const restored = deserializeRoom(JSON.parse(JSON.stringify(serializeRoom(deserializeRoom(env.data)))));
+  assert.equal(restored.players.length, 2);
+  assert.equal(joined.state.players.length, 2);
+});
+
 

@@ -2,9 +2,11 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createGame } from './game.js';
+import { createGame, roomTtlMs } from './game.js';
+import { createRoomStoreFromEnv } from './store.js';
 
-const game = createGame();
+const store = createRoomStoreFromEnv({ ttlMs: roomTtlMs });
+const game = createGame(Date.now, store);
 const staticEntries = new Map([
   ['/', ['text/html', 'index.html']],
   ['/style.css', ['text/css', 'style.css']],
@@ -110,20 +112,20 @@ export async function handleRequest(req, res) {
   const headers = req.headers || {};
   try {
     if (req.method === 'GET' && action === 'catalog') {
-      const payload = game.handle('catalog', {}, {});
+      const payload = await game.handleAsync('catalog', {}, {});
       const publicOrigin = resolvePublicOrigin(req);
       if (publicOrigin) payload.publicOrigin = publicOrigin;
       return json(res, 200, payload);
     }
     if (req.method === 'GET' && action === 'preview') {
-      return json(res, 200, game.handle('preview', { code: url.searchParams.get('code') || '' }));
+      return json(res, 200, await game.handleAsync('preview', { code: url.searchParams.get('code') || '' }));
     }
     if (req.method === 'GET' && reads.has(action)) {
-      return json(res, 200, game.handle(action, {}, { code: headers['x-room'], token: headers['x-seat'] }));
+      return json(res, 200, await game.handleAsync(action, {}, { code: headers['x-room'], token: headers['x-seat'] }));
     }
     if (req.method === 'POST' && writes.has(action)) {
       const data = await readBody(req);
-      return json(res, 200, game.handle(action, data, { code: headers['x-room'], token: headers['x-seat'] }));
+      return json(res, 200, await game.handleAsync(action, data, { code: headers['x-room'], token: headers['x-seat'] }));
     }
     json(res, 404, { error: 'Page not found.' });
   } catch (error) {
@@ -135,7 +137,7 @@ export async function handleRequest(req, res) {
 
 const isDirectRun = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isDirectRun) {
-  setInterval(game.tick, 60_000).unref();
+  if (store.kind === 'memory') setInterval(game.tick, 60_000).unref();
   const server = createServer(handleRequest);
   server.listen(Number(process.env.PORT || 3000), '0.0.0.0');
 }

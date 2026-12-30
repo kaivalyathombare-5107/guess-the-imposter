@@ -2068,6 +2068,28 @@ dialog li + li { margin-top: 8px; }
   .step-chip { flex-wrap: wrap; align-content: start; gap: 3px 6px; font-size: 12px; padding: 8px 6px; }
 }
 
+.game-exit-row {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: 18px;
+}
+.exit-button {
+  min-height: 44px;
+  color: var(--muted);
+  border-color: #463a5c;
+  font-size: 14px;
+}
+.exit-button:hover {
+  color: var(--pink);
+  border-color: #e48fa880;
+}
+.exit-button.is-armed {
+  color: #ffe8ee;
+  background: #4e2234;
+  border-color: var(--pink);
+  box-shadow: 0 0 0 3px #e48fa829;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .bg-orbs, .fx-canvas, .burst-canvas, .scene-fx { display: none !important; }

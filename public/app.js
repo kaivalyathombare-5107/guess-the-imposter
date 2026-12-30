@@ -1,10 +1,20 @@
-import { initMotion, burstFromElement, confetti, screenShake } from './motion.js';
+import { initMotion, burstFromElement, playTransition, startSim, stopSim } from './motion.js';
 
 const app = document.querySelector('#app');
 const landing = app.innerHTML;
 const help = document.querySelector('#help');
-const invite = (new URLSearchParams(location.search).get('room') || '').slice(0, 5).toUpperCase();
-let page = invite ? 'join' : 'home';
+
+function readInvite() {
+  const query = (new URLSearchParams(location.search).get('room') || '').trim();
+  const pathMatch = location.pathname.match(/^\/(?:join|room)\/([A-Za-z0-9]{1,8})\/?$/i);
+  const raw = query || pathMatch?.[1] || '';
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
+}
+
+let invite = readInvite();
+let invitePreview = null;
+let inviteError = '';
+let page = invite ? 'invite' : 'home';
 let seat;
 try { seat = JSON.parse(sessionStorage.getItem('one-word-off-seat')); } catch { seat = null; }
 if (invite && seat?.code !== invite) seat = null;
@@ -17,10 +27,39 @@ let motionScene = '';
 let revealed = '';
 let cardOpen = false;
 let fxScene = '';
+let prevSnapshot = null;
 
 const symbols = { create: '+', join: '→' };
 const html = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+
+function shareUrl(code) {
+  let base = location.origin;
+  const configured = catalog?.publicOrigin;
+  if (typeof configured === 'string' && configured) {
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        base = parsed.origin;
+      }
+    } catch { /* fall back to location.origin */ }
+  }
+  return new URL('/join/' + encodeURIComponent(code), base).href;
+}
+
+async function copyText(text, inputEl) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    if (inputEl) {
+      inputEl.focus();
+      inputEl.select();
+      try { return document.execCommand('copy'); } catch { return false; }
+    }
+    return false;
+  }
+}
 
 function remember(next) {
   seat = next;
@@ -54,6 +93,50 @@ function packOptions(selected) {
   return catalog.packs.map(p => `<option value="${p.id}" ${p.id === selected ? 'selected' : ''}>${html(p.name)}</option>`).join('');
 }
 
+function inviteScreen() {
+  if (!invitePreview) {
+    return shell('Invite unavailable', inviteError || 'We could not find that room.',
+      `<section class="surface invite-closed">
+        <p>${html(inviteError || 'This room link may have expired or been mistyped.')}</p>
+        <div class="share-actions">
+          <button class="button primary" data-page="create">Create a room <span aria-hidden="true">→</span></button>
+          <button class="button outline" data-page="join">Enter a code <span aria-hidden="true">→</span></button>
+        </div>
+      </section>`, 'DIRECT INVITE', true);
+  }
+  const tiles = Array.from(invitePreview.code).map(ch => `<span class="code-tile" aria-hidden="true">${html(ch)}</span>`).join('');
+  const meta = `<div class="invite-meta">
+    <span><strong>${html(invitePreview.modeName)}</strong></span>
+    <span aria-hidden="true">·</span>
+    <span>${html(invitePreview.packName)}</span>
+    <span aria-hidden="true">·</span>
+    <span>${invitePreview.playerCount} / ${invitePreview.maxPlayers} players</span>
+  </div>`;
+  if (!invitePreview.open) {
+    const reason = invitePreview.phase !== 'lobby'
+      ? 'This game has already started. Ask the host when the next game opens.'
+      : 'This room is full right now.';
+    return shell(`${html(invitePreview.hostName)}'s room`, 'This room is closed to new players.',
+      `<section class="surface invite-closed">
+        <div class="code-board" role="text" aria-label="Room code ${html(invitePreview.code.split('').join(' '))}">${tiles}</div>
+        ${meta}
+        <p>${html(reason)}</p>
+        <button class="button primary" data-page="create">Create your own room <span aria-hidden="true">→</span></button>
+      </section>`, 'DIRECT INVITE', true);
+  }
+  return shell(`${html(invitePreview.hostName)} invited you`, 'Pick your name to jump straight into the lobby.',
+    `<form class="surface room-entry-form" data-form="join">
+      <input type="hidden" name="code" value="${html(invitePreview.code)}">
+      <p class="meta">ROOM CODE</p>
+      <div class="code-board" role="text" aria-label="Room code ${html(invitePreview.code.split('').join(' '))}">${tiles}</div>
+      ${meta}
+      <label class="field">Your name<input name="name" required maxlength="24" autocomplete="nickname" placeholder="e.g. Alex" autofocus></label>
+      <button class="button primary room-submit" type="submit"><span class="room-submit-label">Join Room</span><span class="room-submit-icon" aria-hidden="true">→</span></button>
+      <button class="link-switch" type="button" data-page="join">Use a different room code</button>
+    </form>
+    <p class="sr-only" role="status"></p>`, 'YOU’RE INVITED', true);
+}
+
 function entryForm() {
   const create = page === 'create';
   return shell(create ? 'Create a room' : 'Join a room',
@@ -82,10 +165,20 @@ function lobby(enteredRoom) {
   const roster = state.players.map(p => `<li data-player="${p.id}" class="${wasPresent.has(p.id) ? '' : 'arrival'}"><span class="avatar" aria-hidden="true">${html(Array.from(p.name)[0].toUpperCase())}</span>
     <strong class="list-name">${playerName(p.id)}${p.id === state.me ? ' (you)' : ''}</strong>${p.id === state.hostId ? '<span class="meta">HOST</span>' : ''}</li>`).join('');
   const tiles = Array.from(state.code).map(ch => `<span class="code-tile" aria-hidden="true">${html(ch)}</span>`).join('');
+  const link = shareUrl(state.code);
+  const canShare = typeof navigator.share === 'function';
   return shell('The lobby', `${mode.name} · ${packName()}`,
     `<section class="surface${enteredRoom ? ' room-pass-reveal' : ''}"><p class="meta">ROOM CODE</p>
     <div class="code-board" role="text" aria-label="Room code ${html(state.code.split('').join(' '))}">${tiles}</div>
-    ${button('Copy invite link', 'copy', 'outline')}</section>
+    <div class="share-box">
+      <div class="share-label"><span class="meta">PUBLIC INVITE LINK</span></div>
+      <input class="share-link-input" id="share-link-input" type="text" readonly value="${html(link)}" aria-label="Public invite link">
+      <div class="share-actions">
+        <button class="button outline" type="button" data-action="copy">Copy link <span aria-hidden="true">→</span></button>
+        ${canShare ? '<button class="button primary" type="button" data-action="share">Share <span aria-hidden="true">↗</span></button>' : ''}
+      </div>
+      <p class="share-note">Anyone with this link joins your room directly.</p>
+    </div></section>
     <section class="surface"><div class="meta-row"><h2>Players</h2><span class="meta">${state.players.length} / ${mode.max}</span></div>
     <ul class="roster">${roster}</ul></section>
     ${state.host ? button('Start game', 'start', 'primary', state.players.length < mode.min) : ''}
@@ -124,7 +217,7 @@ function cluePhase(round) {
   const seen = revealed === roundKey();
   const isOpen = seen && cardOpen;
   return `<section class="surface">
-    <button class="secret-flip${isOpen ? ' is-open' : ''}" type="button" data-action="reveal-word" aria-pressed="${isOpen}">
+    <button class="secret-flip${isOpen ? ' is-open' : ''}" type="button" data-action="reveal-word" data-touch-card="9" aria-pressed="${isOpen}">
       <span class="secret-inner">
         <span class="secret-face secret-front">
           <span class="meta">YOUR SECRET WORD</span>
@@ -144,10 +237,28 @@ function cluePhase(round) {
 }
 
 function votePhase(round) {
-  const clues = round.clues.map(p => `<li><strong>${playerName(p.id)}${p.id === state.me ? ' (you)' : ''}</strong><span class="list-end">${html(p.clue ?? '—')}</span></li>`).join('');
-  const choices = round.clues.filter(p => p.id !== state.me).map(p => `<button class="button outline vote-choice ${round.vote === p.id ? 'chosen' : ''}" data-action="vote" data-target="${p.id}" ${round.vote ? 'disabled' : ''}>${playerName(p.id)} <span aria-hidden="true">${round.vote === p.id ? '✓' : '→'}</span></button>`).join('');
-  return `<section class="surface"><h2>The clues</h2><ul class="clue-list">${clues}</ul><h2>Who got the odd word?</h2>
-    ${round.vote ? '<p class="status-box">✓ Vote locked.</p>' : ''}${choices}</section>`;
+  const mine = round.clues.find(p => p.id === state.me);
+  const choices = round.clues.filter(p => p.id !== state.me).map(p => {
+    const initial = html(Array.from(p.name)[0].toUpperCase());
+    const chosen = round.vote === p.id;
+    const clueText = p.clue ? `“${html(p.clue)}”` : 'No clue';
+    return `<button class="button outline vote-choice vote-card ${chosen ? 'chosen' : ''}" data-action="vote" data-target="${p.id}" data-touch-card="7" ${round.vote ? 'disabled' : ''}>
+      <span class="vote-card-main">
+        <span class="avatar" aria-hidden="true">${initial}</span>
+        <span class="vote-card-text">
+          <span class="vote-card-name">${playerName(p.id)}</span>
+          <span class="vote-card-clue">${clueText}</span>
+        </span>
+      </span>
+      <span class="vote-card-badge" aria-hidden="true">${chosen ? '✓ VOTED' : 'VOTE →'}</span>
+    </button>`;
+  }).join('');
+  return `<section class="surface">
+    <div class="your-clue-bar"><span class="meta">YOUR CLUE</span><strong>${mine?.clue ? `“${html(mine.clue)}”` : '—'}</strong></div>
+    <h2>Who got the odd word?</h2>
+    ${round.vote ? '<p class="status-box" style="margin-bottom:12px">✓ Vote locked.</p>' : ''}
+    <div class="vote-deck">${choices}</div>
+  </section>`;
 }
 
 function revealPhase(round) {
@@ -161,8 +272,8 @@ function revealPhase(round) {
   }).join('');
   return `<section class="surface"><h2>${playerName(result.imposter)} had the odd word.</h2>
     <p class="caption">${result.caught ? 'Every other player earns 20 points.' : 'The imposter earns 60 points.'}</p>
-    <div class="result-words"><div><span class="meta">COMMON WORD</span><strong>${html(result.common)}</strong></div>
-    <div><span class="meta">ODD WORD</span><strong>${html(result.odd)}</strong></div></div>
+    <div class="result-words"><div data-touch-card="8"><span class="meta">COMMON WORD</span><strong>${html(result.common)}</strong></div>
+    <div data-touch-card="8"><span class="meta">ODD WORD</span><strong>${html(result.odd)}</strong></div></div>
     <p class="score-up${result.points ? '' : ' zero'}">${result.points ? '+' + result.points + ' points for you' : '0 points this round'}</p>
     <h2>Votes</h2><ul class="clue-list">${counts}</ul></section>${board('Standings', state.leaderboard)}`;
 }
@@ -222,28 +333,111 @@ function updateSubmissionCount() {
 function triggerSceneFx(enteredRoom) {
   const sceneId = state ? [roundKey(), state.phase, state.round?.phase].join('/') : page;
   if (sceneId === fxScene && !enteredRoom) return;
-  const prev = fxScene;
+  const prev = prevSnapshot;
   fxScene = sceneId;
 
-  if (enteredRoom && state?.phase === 'lobby') {
-    window.setTimeout(() => burstFromElement(app.querySelector('.code-board'), {
-      count: 26, colors: ['#e3fa9f', '#c1a9ff', '#f8f5ff'], speed: 240, gravity: 240, shapes: ['star', 'confetti', 'dot'],
-    }), 140);
-  }
-  if (!state) return;
-  if (state.phase === 'finished' && prev !== sceneId) {
-    confetti(88);
+  if (!state) {
+    prevSnapshot = null;
     return;
   }
-  if (state.round?.phase === 'reveal' && prev !== sceneId) {
-    screenShake();
-    if (state.round.result?.caught) {
-      confetti(48);
+
+  const nextSnap = {
+    code: state.code,
+    phase: state.phase,
+    stage: state.stage,
+    match: state.match,
+    roundNumber: state.round?.number ?? 0,
+    roundPhase: state.round?.phase ?? '',
+  };
+  prevSnapshot = nextSnap;
+
+  // Create/join transitions are fired directly by act() with player context.
+  if (enteredRoom || !prev || prev.code !== state.code) return;
+
+  // Rematch: finished -> lobby
+  if (prev.phase === 'finished' && state.phase === 'lobby') {
+    playTransition('rematch', {
+      eyebrow: 'FRESH DECK',
+      title: 'Rematch Open',
+      sub: catalog.packs.find(p => p.id === state.pack)?.name || 'New category ready',
+    });
+    return;
+  }
+
+  // Game finished: victory / champion transition
+  if (prev.phase !== 'finished' && state.phase === 'finished') {
+    const rankings = state.finalLeaderboard || state.leaderboard || [];
+    const winners = rankings.filter(p => p.rank === 1);
+    const iWon = winners.some(p => p.id === state.me);
+    const winnerText = winners.map(p => state.players.find(pl => pl.id === p.id)?.name || '').filter(Boolean).join(', ');
+    const topScore = rankings[0]?.score ?? 0;
+    if (iWon) {
+      playTransition('game-win', {
+        eyebrow: 'FIVE ROUNDS COMPLETE',
+        title: winners.length === 1 ? 'Victory!' : 'Shared First!',
+        sub: `${winnerText} · ${topScore} points`,
+        badge: `${topScore} PTS`,
+      });
     } else {
-      burstFromElement(app.querySelector('.result-words'), {
-        count: 34, colors: ['#ffaeb9', '#c1a9ff', '#f8f5ff'], speed: 300, gravity: 260, shapes: ['confetti', 'star'],
+      playTransition('game-over', {
+        eyebrow: 'FIVE ROUNDS COMPLETE',
+        title: winners.length === 1 ? `${winnerText} Wins!` : 'Shared First!',
+        sub: `${topScore} points · Final leaderboard`,
+        badge: 'FINAL',
       });
     }
+    return;
+  }
+
+  if (state.phase !== 'active' || !state.round) return;
+
+  // Starting the game (lobby -> active round 1) or entering final stage
+  if (prev.phase === 'lobby' || (prev.stage && prev.stage !== state.stage)) {
+    playTransition('start', {
+      eyebrow: stageName(),
+      title: state.stage === 'final' ? 'Office Final' : 'Round 1',
+      sub: 'Dealing secret words…',
+    });
+    return;
+  }
+
+  // Advancing to next round (2-5)
+  if (state.round.number !== prev.roundNumber && state.round.phase === 'clue') {
+    playTransition('round', {
+      eyebrow: stageName(),
+      title: `Round ${state.round.number}`,
+      sub: 'Fresh secret words dealt',
+    });
+    return;
+  }
+
+  // Clues revealed -> voting phase
+  if (prev.roundPhase === 'clue' && state.round.phase === 'vote') {
+    playTransition('vote', {
+      eyebrow: 'CLUES REVEALED',
+      title: 'Vote Now',
+      sub: 'Spot the odd word',
+    });
+    return;
+  }
+
+  // Round reveal (win / loss tailored per player)
+  if (prev.roundPhase !== 'reveal' && state.round.phase === 'reveal') {
+    const result = state.round.result;
+    if (!result) return;
+    const won = result.points > 0;
+    const title = result.caught
+      ? (won ? 'Imposter Caught!' : 'You Were Caught')
+      : (won ? 'Clean Escape!' : 'Imposter Escaped');
+    const sub = result.caught
+      ? (won ? 'Sharp read by the team.' : 'They spotted the odd word.')
+      : (won ? 'You fooled the whole table.' : 'The imposter blended right in.');
+    playTransition(won ? 'round-win' : 'round-loss', {
+      eyebrow: `ROUND ${state.round.number} RESULT`,
+      title,
+      sub,
+      badge: won ? `+${result.points} PTS` : '0 PTS',
+    });
   }
 }
 
@@ -260,13 +454,20 @@ function render(enteredRoom = false) {
       if (scene !== motionScene) app.querySelector('.play-shell').classList.add('scene-enter');
       motionScene = scene;
       rendered = key;
+      stopSim();
       triggerSceneFx(enteredRoom);
     }
-  } else if (rendered !== page) {
-    app.innerHTML = page === 'home' ? landing : entryForm();
-    rendered = page;
-    motionScene = '';
-    fxScene = page;
+  } else {
+    const pageKey = `${page}/${invite}/${invitePreview?.code ?? ''}/${invitePreview?.playerCount ?? ''}/${invitePreview?.open ?? ''}/${inviteError}`;
+    if (rendered !== pageKey) {
+      app.innerHTML = page === 'home' ? landing : page === 'invite' ? inviteScreen() : entryForm();
+      rendered = pageKey;
+      motionScene = '';
+      fxScene = page;
+      prevSnapshot = null;
+      if (page === 'home') startSim();
+      else stopSim();
+    }
   }
   updateSubmissionCount();
 }
@@ -326,11 +527,33 @@ async function act(action, data = {}, control) {
     const next = await request(action, data);
     if (roomEntry) {
       remember({ token: next.token, code: next.state.code });
+      invite = '';
+      invitePreview = null;
+      inviteError = '';
       history.replaceState(null, '', '/');
+      if (action === 'create') {
+        playTransition('create', {
+          eyebrow: 'ROOM FORGED',
+          title: 'Room Created',
+          sub: 'Share your public link to invite players',
+          code: next.state.code,
+        });
+      } else {
+        playTransition('join', {
+          eyebrow: 'TAKING YOUR SEAT',
+          title: 'Entering Room',
+          sub: `Welcome, ${String(data.name || '').trim()}`,
+          code: next.state.code,
+        });
+      }
       accept(next.state, true);
     } else if (action === 'leave') {
       remember(null);
       state = null;
+      prevSnapshot = null;
+      invite = '';
+      invitePreview = null;
+      inviteError = '';
       page = 'home';
       history.replaceState(null, '', '/');
       render();
@@ -361,6 +584,16 @@ app.addEventListener('click', async event => {
   const control = event.target.closest('button');
   if (!control || !catalog) return;
   if (control.dataset.page) {
+    if (control.dataset.page === 'home') {
+      invite = '';
+      invitePreview = null;
+      inviteError = '';
+      history.replaceState(null, '', '/');
+    } else if (control.dataset.page === 'join') {
+      invite = '';
+      invitePreview = null;
+      inviteError = '';
+    }
     page = control.dataset.page;
     render();
     window.scrollTo(0, 0);
@@ -375,7 +608,6 @@ app.addEventListener('click', async event => {
     if (firstReveal) {
       revealed = currentKey;
       render();
-      // Trigger the smooth 3D flip right after the freshly rendered card mounts face-down.
       const card = app.querySelector('.secret-flip');
       if (card) {
         card.classList.remove('is-open');
@@ -393,13 +625,45 @@ app.addEventListener('click', async event => {
       }
     }
   } else if (action === 'copy') {
+    const input = app.querySelector('#share-link-input');
+    const ok = await copyText(shareUrl(state.code), input);
+    if (ok) {
+      control.classList.add('copied');
+      control.innerHTML = '✓ Link copied';
+      burstFromElement(control, { count: 18, colors: ['#9aebc9', '#e3fa9f'], speed: 190, gravity: 220, shapes: ['star', 'dot'], size: 4.5 });
+      window.setTimeout(() => {
+        if (control.isConnected) {
+          control.classList.remove('copied');
+          control.innerHTML = 'Copy link <span aria-hidden="true">→</span>';
+        }
+      }, 2200);
+    } else {
+      errorMessage('Select the link above to copy and share with your team.');
+    }
+  } else if (action === 'share') {
+    const url = shareUrl(state.code);
     try {
-      await navigator.clipboard.writeText(new URL('/?room=' + state.code, location.href).href);
-      control.textContent = '✓ Invite link copied';
-      burstFromElement(control, { count: 16, colors: ['#9aebc9', '#e3fa9f'], speed: 180, gravity: 220, shapes: ['star', 'dot'], size: 4 });
-    } catch { errorMessage('Share the room code above with your team.'); }
+      await navigator.share({
+        title: 'Join my One Word Off game',
+        text: `Join room ${state.code} in One Word Off!`,
+        url,
+      });
+      burstFromElement(control, { count: 20, colors: ['#e3fa9f', '#9aebc9'], speed: 210, gravity: 220, shapes: ['star', 'dot'], size: 4.5 });
+    } catch (error) {
+      if (error?.name !== 'AbortError') {
+        const input = app.querySelector('#share-link-input');
+        await copyText(url, input);
+        errorMessage('Link copied to clipboard.');
+      }
+    }
   } else {
     void act(action, action === 'vote' ? { target: control.dataset.target } : {}, control);
+  }
+});
+
+app.addEventListener('click', event => {
+  if (event.target.matches('#share-link-input')) {
+    event.target.select();
   }
 });
 
@@ -414,9 +678,24 @@ document.querySelector('#help-button').addEventListener('click', () => help.show
 
 initMotion();
 
+async function loadInvitePreview(code) {
+  if (!code) return;
+  try {
+    invitePreview = await request('preview?code=' + encodeURIComponent(code));
+    inviteError = '';
+  } catch (error) {
+    invitePreview = null;
+    inviteError = error.status ? error.message : 'Could not load room details. Try again.';
+  }
+}
+
 try {
   catalog = await request('catalog');
-  if (seat) await poll();
+  if (seat) {
+    await poll();
+  } else if (invite) {
+    await loadInvitePreview(invite);
+  }
   render();
   setInterval(poll, 1000);
 } catch {

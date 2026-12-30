@@ -161,6 +161,24 @@ export function createGame(clock = Date.now) {
     if (action === 'catalog') return {
       modes, packs: [...packs.values()].map(({ id, name, icon }) => ({ id, name, icon })),
     };
+    if (action === 'preview') {
+      const room = locate(data.code);
+      if (!room) fail(404, 'Room not found. Check the link or code and try again.');
+      const packInfo = packs.get(room.pack);
+      const modeInfo = modes[room.mode];
+      return {
+        code: room.code,
+        mode: room.mode,
+        modeName: modeInfo.name,
+        pack: room.pack,
+        packName: packInfo.name,
+        phase: room.phase,
+        playerCount: room.players.length,
+        maxPlayers: modeInfo.max,
+        hostName: room.players[0]?.name ?? 'Host',
+        open: room.phase === 'lobby' && room.players.length < modeInfo.max,
+      };
+    }
     if (action === 'create' || action === 'join') {
       const name = clean(data.name, 24, 'Enter a name of 1–24 characters.');
       if (action === 'join') {

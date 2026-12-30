@@ -12,6 +12,8 @@
 <body>
   <div class="bg-orbs" aria-hidden="true"><span></span><span></span><span></span></div>
   <canvas class="fx-canvas" id="fx-canvas" aria-hidden="true"></canvas>
+  <div class="scene-fx" id="scene-fx" hidden aria-live="polite"></div>
+  <canvas class="burst-canvas" id="burst-canvas" aria-hidden="true"></canvas>
   <header class="site-head">
     <div class="wrap nav">
       <a class="brand" href="/" aria-label="One Word Off home"><span class="brand-mark" aria-hidden="true"><i></i><b>?</b></span>ONE WORD<span class="brand-off">OFF</span></a>
@@ -21,36 +23,82 @@
   <main class="wrap" id="app">
     <section class="hero">
       <div class="hero-copy">
-        <p class="eyebrow"><i></i> THE TEAM BREAK GAME</p>
+        <p class="eyebrow"><i></i> LIVE PARTY GAME</p>
         <h1>One word.<br><em>One imposter.</em></h1>
-        <p class="intro">Everyone gets a secret word. One person gets a different one. Trade clues, cast your vote, and see who can blend in.</p>
-        <div class="facts"><span><b aria-hidden="true">◷</b> 5 rounds</span><span><b aria-hidden="true">♧</b> 3–64 players</span><span><b aria-hidden="true">▯</b> Play on your phone</span></div>
+        <p class="intro">Everyone gets a secret word. One player gets the odd one. Touch any card to hover, drop a clue, and catch the imposter.</p>
+        <div class="facts"><span><b aria-hidden="true">◷</b> 5 rounds</span><span><b aria-hidden="true">♧</b> 3–64 players</span><span><b aria-hidden="true">▯</b> Touch &amp; play</span></div>
       </div>
-      <div class="illustration" data-tilt="7" aria-hidden="true">
-        <div class="illustration-glare"></div>
-        <div class="illustration-tag"><i></i> SOFTWARE &amp; IT</div>
-        <div class="orbit"></div><div class="orbit orbit-inner"></div>
-        <span class="spark spark-a">✧</span><span class="spark spark-b">✦</span><span class="spark spark-c">+</span><span class="spark spark-d">·</span>
-        <div class="word-card card-left"><div class="word-card-face"><span>SECRET WORD</span><strong>BRANCH</strong><small>01</small></div></div>
-        <div class="word-card card-right"><div class="word-card-face"><span>SECRET WORD</span><strong>BRANCH</strong><small>03</small></div></div>
-        <div class="word-card card-center"><div class="word-card-face"><span>SECRET WORD</span><strong>FORK</strong><small>02</small><b>?</b></div></div>
-        <div class="illustration-caption">WHICH WORD IS OFF?</div>
+      <div class="sim-arena" id="game-sim" data-phase="deal" data-outcome="caught" data-tilt="5" aria-label="Live animated round simulation">
+        <div class="sim-glare" aria-hidden="true"></div>
+        <div class="sim-felt-ring" aria-hidden="true"></div>
+        <div class="sim-hud">
+          <span class="sim-pack" id="sim-pack">SOFTWARE &amp; IT</span>
+          <span class="sim-status" id="sim-status">DEALING CARDS</span>
+        </div>
+        <div class="sim-board" id="sim-board">
+          <div class="sim-deck" aria-hidden="true"><i></i><i></i><i></i></div>
+          <svg class="sim-beams" id="sim-beams" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <div class="sim-verdict" id="sim-verdict" aria-hidden="true"><strong id="sim-verdict-title">CAUGHT!</strong><span id="sim-verdict-sub">+20 pts each</span></div>
+          <div class="sim-seat seat-0" data-sim-card="0" data-touch-card="10">
+            <div class="sim-clue-bubble" id="sim-clue-0"></div>
+            <div class="sim-score-pop" id="sim-pop-0">+20</div>
+            <div class="sim-card-flip">
+              <div class="sim-card-face sim-card-back"><span class="sim-back-mark">?</span></div>
+              <div class="sim-card-face sim-card-front"><span class="sim-word-kicker">SECRET</span><strong id="sim-word-0">BRANCH</strong><b class="sim-imp-mark" aria-hidden="true">?</b></div>
+            </div>
+            <div class="sim-player"><span class="sim-avatar">S</span><span class="sim-name">Sam</span><span class="sim-pts" id="sim-pts-0">0</span></div>
+          </div>
+          <div class="sim-seat seat-1" data-sim-card="1" data-touch-card="10">
+            <div class="sim-clue-bubble" id="sim-clue-1"></div>
+            <div class="sim-score-pop" id="sim-pop-1">+20</div>
+            <div class="sim-card-flip">
+              <div class="sim-card-face sim-card-back"><span class="sim-back-mark">?</span></div>
+              <div class="sim-card-face sim-card-front"><span class="sim-word-kicker">SECRET</span><strong id="sim-word-1">BRANCH</strong><b class="sim-imp-mark" aria-hidden="true">?</b></div>
+            </div>
+            <div class="sim-player"><span class="sim-avatar">M</span><span class="sim-name">Maya</span><span class="sim-pts" id="sim-pts-1">0</span></div>
+          </div>
+          <div class="sim-seat seat-2" data-sim-card="2" data-touch-card="10">
+            <div class="sim-clue-bubble" id="sim-clue-2"></div>
+            <div class="sim-score-pop" id="sim-pop-2">+20</div>
+            <div class="sim-card-flip">
+              <div class="sim-card-face sim-card-back"><span class="sim-back-mark">?</span></div>
+              <div class="sim-card-face sim-card-front"><span class="sim-word-kicker">SECRET</span><strong id="sim-word-2">FORK</strong><b class="sim-imp-mark" aria-hidden="true">?</b></div>
+            </div>
+            <div class="sim-player"><span class="sim-avatar">K</span><span class="sim-name">Kai</span><span class="sim-pts" id="sim-pts-2">0</span></div>
+          </div>
+          <div class="sim-seat seat-3" data-sim-card="3" data-touch-card="10">
+            <div class="sim-clue-bubble" id="sim-clue-3"></div>
+            <div class="sim-score-pop" id="sim-pop-3">+20</div>
+            <div class="sim-card-flip">
+              <div class="sim-card-face sim-card-back"><span class="sim-back-mark">?</span></div>
+              <div class="sim-card-face sim-card-front"><span class="sim-word-kicker">SECRET</span><strong id="sim-word-3">BRANCH</strong><b class="sim-imp-mark" aria-hidden="true">?</b></div>
+            </div>
+            <div class="sim-player"><span class="sim-avatar">L</span><span class="sim-name">Leo</span><span class="sim-pts" id="sim-pts-3">0</span></div>
+          </div>
+        </div>
+        <div class="sim-controls" role="tablist" aria-label="Simulation phase">
+          <button type="button" class="sim-phase-btn is-active" data-sim-phase="deal" role="tab" aria-selected="true">Deal</button>
+          <button type="button" class="sim-phase-btn" data-sim-phase="flip" role="tab" aria-selected="false">Word</button>
+          <button type="button" class="sim-phase-btn" data-sim-phase="clue" role="tab" aria-selected="false">Clue</button>
+          <button type="button" class="sim-phase-btn" data-sim-phase="vote" role="tab" aria-selected="false">Vote</button>
+          <button type="button" class="sim-phase-btn" data-sim-phase="reveal" role="tab" aria-selected="false">Reveal</button>
+        </div>
       </div>
     </section>
     <section class="entry" aria-label="Play">
-      <article class="entry-card host-card" data-tilt="5">
-        <div class="entry-title"><span class="entry-icon" aria-hidden="true">＋</span><div><h2>Create a room</h2><p>Pick a category and invite your team.</p></div></div>
+      <article class="entry-card host-card" data-tilt="5" data-touch-card="6">
+        <div class="entry-title"><span class="entry-icon" aria-hidden="true">＋</span><div><h2>Create a room</h2><p>Pick a category and share your live link.</p></div></div>
         <button class="button primary" data-page="create">Create Room <span aria-hidden="true">→</span></button>
       </article>
-      <article class="entry-card join-card" data-tilt="5">
-        <div class="entry-title"><span class="entry-icon" aria-hidden="true">→</span><div><h2>Join a room</h2><p>Got a code? Take your seat.</p></div></div>
+      <article class="entry-card join-card" data-tilt="5" data-touch-card="6">
+        <div class="entry-title"><span class="entry-icon" aria-hidden="true">→</span><div><h2>Join a room</h2><p>Got a code or link? Take your seat.</p></div></div>
         <button class="button outline" data-page="join">Join Room <span aria-hidden="true">→</span></button>
       </article>
     </section>
-    <section class="steps" aria-label="Game overview">
-      <div><span>01</span><strong>Reveal your word</strong></div>
-      <div><span>02</span><strong>Drop a clue</strong></div>
-      <div><span>03</span><strong>Vote for the imposter</strong></div>
+    <section class="steps" aria-label="Preview round phases">
+      <button type="button" class="step-chip" data-sim-phase="flip"><span>01</span><strong>Reveal your word</strong></button>
+      <button type="button" class="step-chip" data-sim-phase="clue"><span>02</span><strong>Drop a clue</strong></button>
+      <button type="button" class="step-chip" data-sim-phase="vote"><span>03</span><strong>Vote for the imposter</strong></button>
     </section>
   </main>
   <footer class="wrap footer"><span>ONE WORD OFF</span><span>A social deduction game for teams</span></footer>

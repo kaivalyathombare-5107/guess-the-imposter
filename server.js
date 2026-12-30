@@ -1,18 +1,65 @@
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createGame } from './game.js';
 
 const game = createGame();
-const assets = new Map([
+const staticEntries = new Map([
   ['/', ['text/html', 'index.html']],
   ['/style.css', ['text/css', 'style.css']],
   ['/app.js', ['text/javascript', 'app.js']],
   ['/motion.js', ['text/javascript', 'motion.js']],
-].map(([path, [type, file]]) => [path, [type, readFileSync(new URL('./public/' + file, import.meta.url))]]));
+]);
+const assetCache = new Map();
 const reads = new Set(['catalog', 'state']);
 const writes = new Set(['create', 'join', 'start', 'clue', 'vote', 'advance', 'rematch', 'leave']);
 
+function loadAsset(path) {
+  if (!staticEntries.has(path)) return null;
+  if (!assetCache.has(path)) {
+    const [type, file] = staticEntries.get(path);
+    assetCache.set(path, [type, readFileSync(new URL('./public/' + file, import.meta.url))]);
+  }
+  return assetCache.get(path);
+}
+
+function normalizeOrigin(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
+function resolvePublicOrigin(req) {
+  const fromEnv =
+    normalizeOrigin(process.env.PUBLIC_URL) ||
+    normalizeOrigin(process.env.VERCEL_PROJECT_PRODUCTION_URL) ||
+    normalizeOrigin(process.env.VERCEL_URL);
+  if (fromEnv) return fromEnv;
+
+  const fwdHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  if (fwdHost && /^[A-Za-z0-9.-]+(?::\d{1,5})?$/.test(fwdHost)) {
+    const fwdProto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim().toLowerCase();
+    const proto = fwdProto === 'http' || fwdProto === 'https' ? fwdProto : 'https';
+    return normalizeOrigin(`${proto}://${fwdHost}`);
+  }
+
+  return '';
+}
+
 async function readBody(req) {
+  // On Vercel, req.body may already be parsed as an object.
+  if (req.body && typeof req.body === 'object' && !Array.isArray(req.body) && !Buffer.isBuffer(req.body)) {
+    return req.body;
+  }
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
@@ -30,16 +77,31 @@ function json(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-const server = createServer(async (req, res) => {
+export async function handleRequest(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  const path = req.url.split('?')[0];
-  if (req.method === 'GET' && assets.has(path)) {
-    const [type, content] = assets.get(path);
+  const url = new URL(req.url || '/', 'http://localhost');
+  const path = url.pathname;
+  if (req.method === 'GET' && staticEntries.has(path)) {
+    const [type, content] = loadAsset(path);
+    res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-cache' });
+    return res.end(content);
+  }
+  if (req.method === 'GET' && /^\/(?:join|room)\/[A-Za-z0-9]{1,8}\/?$/i.test(path)) {
+    const [type, content] = loadAsset('/');
     res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-cache' });
     return res.end(content);
   }
   const action = path.startsWith('/api/') ? path.slice(5) : '';
   try {
+    if (req.method === 'GET' && action === 'catalog') {
+      const payload = game.handle('catalog', {}, {});
+      const publicOrigin = resolvePublicOrigin(req);
+      if (publicOrigin) payload.publicOrigin = publicOrigin;
+      return json(res, 200, payload);
+    }
+    if (req.method === 'GET' && action === 'preview') {
+      return json(res, 200, game.handle('preview', { code: url.searchParams.get('code') || '' }));
+    }
     if (req.method === 'GET' && reads.has(action)) {
       return json(res, 200, game.handle(action, {}, { code: req.headers['x-room'], token: req.headers['x-seat'] }));
     }
@@ -53,7 +115,11 @@ const server = createServer(async (req, res) => {
     if (status === 500) console.error(error);
     json(res, status, { error: error.status ? error.message : status === 400 ? 'Invalid request.' : 'The server could not finish that request.' });
   }
-});
+}
 
-setInterval(game.tick, 60_000).unref();
-server.listen(Number(process.env.PORT || 3000), '0.0.0.0');
+const isDirectRun = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isDirectRun) {
+  setInterval(game.tick, 60_000).unref();
+  const server = createServer(handleRequest);
+  server.listen(Number(process.env.PORT || 3000), '0.0.0.0');
+}

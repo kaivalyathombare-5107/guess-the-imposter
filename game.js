@@ -338,7 +338,18 @@ function nextHeartbeat(player) {
 export function createGame(clock = Date.now, store = null) {
   const rooms = new Map();
   const readHints = new Map();
+  const stateReads = new Map();
   const submissions = new Map();
+
+  function readState(code, version) {
+    const key = JSON.stringify([code, version]);
+    const existing = stateReads.get(key);
+    if (existing) return existing;
+    const reading = (version === undefined ? store.get(code) : store.getIfChanged(code, version))
+      .finally(() => stateReads.delete(key));
+    stateReads.set(key, reading);
+    return reading;
+  }
 
   function rememberRead(room, version, now) {
     if (!store.getIfChanged) return;
@@ -701,7 +712,10 @@ export function createGame(clock = Date.now, store = null) {
       const canCheckVersion = hint && data.revision === hint.revision && now < hint.deadline &&
         now < hint.presence.get(session.token) && (!hint.chatLength ||
           data.chatMatch === hint.match && Number.isSafeInteger(data.chatAfter) && data.chatAfter >= hint.chatLength);
-      const entry = canCheckVersion ? await store.getIfChanged(roomCode, hint.version) : await store.get(roomCode);
+      // Each caller deserializes its own copy and validates its own seat.
+      const entry = action === 'state' && attempt === 0
+        ? await readState(roomCode, canCheckVersion ? hint.version : undefined)
+        : await store.get(roomCode);
       if (entry?.unchanged) return { unchanged: true };
       let room = entry ? deserializeRoom(entry.data) : null;
       let version = entry?.version;

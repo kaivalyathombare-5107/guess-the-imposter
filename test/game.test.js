@@ -513,6 +513,17 @@ test('a heartbeat conflict still returns room state and repeated clue writes cou
     seats.push({ code, token: joined.token });
   }
 
+  const get = store.get;
+  let reads = 0;
+  store.get = async roomCode => {
+    reads++;
+    return get(roomCode);
+  };
+  const lobbyViews = await Promise.all(seats.map(seat => game.handleAsync('state', {}, seat)));
+  assert.equal(reads, 1);
+  assert.deepEqual(lobbyViews.map(view => view.me), lobbyViews[0].players.map(player => player.id));
+  store.get = get;
+
   now += 35000;
   const replace = store.replace;
   let heartbeatConflicts = 0;

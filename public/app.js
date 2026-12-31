@@ -660,15 +660,15 @@ function canPoll() {
 }
 
 function pollInterval() {
-  if (pendingSubmission) return pollFailures ? 850 : 600;
+  if (pendingSubmission) return pollFailures ? 1800 : 1000;
   if (!state && pollFailures) return Math.min(3000, 350 * 2 ** (pollFailures - 1));
   if (pollFailures) return Math.min(8000, 1000 * 2 ** (pollFailures - 1));
   const connection = navigator.connection;
   const slow = connection?.saveData || /^(slow-)?2g$/.test(connection?.effectiveType) || pollLatency > 650;
   const idle = unchangedPolls >= 4;
   if (!state || state.phase === 'finished') return slow ? 3000 : 1500;
-  if (slow) return idle ? 1500 : 800;
-  return idle ? 1100 : 450;
+  if (slow) return idle ? 2200 : 1000;
+  return idle ? 1500 : 450;
 }
 
 function schedulePoll(delay = pollInterval()) {
@@ -683,7 +683,7 @@ async function poll() {
   pollController = controller;
   const timeout = window.setTimeout(() => {
     controller.abort(new DOMException('State request timed out.', 'TimeoutError'));
-  }, pendingSubmission ? 4000 : POLL_TIMEOUT_MS);
+  }, POLL_TIMEOUT_MS);
   let moreChat = false;
   try {
     const next = await request('state' + syncQuery(), undefined, controller.signal);
@@ -751,7 +751,7 @@ async function act(action, data = {}, control) {
   busy = true;
   unchangedPolls = 0;
   window.clearTimeout(pollTimer);
-  if (!isSubmission) pollController?.abort();
+  pollController?.abort();
   errorMessage('');
   const roomEntry = action === 'create' || action === 'join';
   const form = roomEntry ? control?.form : null;
@@ -777,7 +777,7 @@ async function act(action, data = {}, control) {
       const submission = { action, roundKey: roundKey(), target: data.target, confirmed: false };
       const confirmation = new Promise(resolve => { submission.resolve = resolve; });
       pendingSubmission = submission;
-      schedulePoll(550);
+      schedulePoll(900);
       next = await Promise.race([
         retryRequest(path, data, SUBMISSION_TIMEOUTS_MS, () => submission.confirmed || seat !== actingSeat),
         confirmation,

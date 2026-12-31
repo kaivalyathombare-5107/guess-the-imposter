@@ -43,6 +43,7 @@ let managedPlayersKey = '';
 const symbols = { create: '+', join: '→' };
 const POLL_TIMEOUT_MS = 10000;
 const REQUEST_TIMEOUT_MS = 12000;
+const SUBMISSION_TIMEOUTS_MS = [2200, 3500, 4500];
 const RECONNECTING = 'Connection interrupted. Reconnecting…';
 const chat = initChat(document.querySelector('#room-chat'),
   (message, signal) => request('chat', message, signal), () => schedulePoll(0));
@@ -109,14 +110,14 @@ async function request(action, data, signal, timeoutMs = REQUEST_TIMEOUT_MS) {
   }
 }
 
-async function retryRequest(action, data, timeoutMs, isConfirmed = () => false) {
+async function retryRequest(action, data, timeouts, isConfirmed = () => false) {
   for (let attempt = 0; ; attempt++) {
     if (isConfirmed()) return null;
     try {
-      return await request(action, data, undefined, timeoutMs);
+      return await request(action, data, undefined, timeouts[attempt]);
     } catch (error) {
       const transient = !error.status || error.status >= 500 || error.code === 'room_busy';
-      if (!transient || attempt >= 2 || !navigator.onLine) throw error;
+      if (!transient || attempt + 1 >= timeouts.length || !navigator.onLine) throw error;
       await new Promise(resolve => window.setTimeout(resolve, 300 * (attempt + 1) + Math.random() * 200));
     }
   }
@@ -659,6 +660,7 @@ function canPoll() {
 }
 
 function pollInterval() {
+  if (pendingSubmission) return pollFailures ? 850 : 600;
   if (!state && pollFailures) return Math.min(3000, 350 * 2 ** (pollFailures - 1));
   if (pollFailures) return Math.min(8000, 1000 * 2 ** (pollFailures - 1));
   const connection = navigator.connection;
@@ -681,7 +683,7 @@ async function poll() {
   pollController = controller;
   const timeout = window.setTimeout(() => {
     controller.abort(new DOMException('State request timed out.', 'TimeoutError'));
-  }, POLL_TIMEOUT_MS);
+  }, pendingSubmission ? 4000 : POLL_TIMEOUT_MS);
   let moreChat = false;
   try {
     const next = await request('state' + syncQuery(), undefined, controller.signal);
@@ -699,6 +701,7 @@ async function poll() {
       playersDialog.close();
       invite = seat.code;
       remember(null);
+      pendingSubmission?.resolve(null);
       state = null;
       chat.update(null);
       updateCountdown();
@@ -744,6 +747,7 @@ function clearRoomState() {
 async function act(action, data = {}, control) {
   if (busy) return;
   const isSubmission = action === 'clue' || action === 'vote';
+  const actingSeat = seat;
   busy = true;
   unchangedPolls = 0;
   window.clearTimeout(pollTimer);
@@ -774,7 +778,11 @@ async function act(action, data = {}, control) {
       const confirmation = new Promise(resolve => { submission.resolve = resolve; });
       pendingSubmission = submission;
       schedulePoll(550);
-      next = await Promise.race([retryRequest(path, data, 4500, () => submission.confirmed), confirmation]);
+      next = await Promise.race([
+        retryRequest(path, data, SUBMISSION_TIMEOUTS_MS, () => submission.confirmed || seat !== actingSeat),
+        confirmation,
+      ]);
+      if (seat !== actingSeat) return;
     } else {
       next = await request(path, data);
     }
@@ -972,7 +980,7 @@ async function loadInvitePreview(code) {
 }
 
 try {
-  catalog = await retryRequest('catalog', undefined, 5000);
+  catalog = await retryRequest('catalog', undefined, [5000, 5000, 5000]);
   if (seat) {
     await poll();
   } else if (invite) {

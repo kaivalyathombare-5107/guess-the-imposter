@@ -17,6 +17,17 @@ export function initChat(root, send, refresh) {
   let pending;
   let retry;
 
+  function confirmMessage() {
+    if (!pending) return;
+    const { controller, draft } = pending;
+    pending = undefined;
+    if (input.value === draft) input.value = '';
+    retry = undefined;
+    submit.disabled = false;
+    error.textContent = '';
+    controller.abort();
+  }
+
   function showUnread() {
     badge.hidden = unread === 0;
     badge.textContent = unread > 99 ? '99+' : String(unread);
@@ -52,23 +63,17 @@ export function initChat(root, send, refresh) {
       retry = { id, text };
     }
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 8000);
-    pending = controller;
+    pending = { controller, draft };
     submit.disabled = true;
     error.textContent = '';
     try {
       await send({ ...retry, match }, controller.signal);
-      if (pending !== controller) return;
-      if (input.value === draft) input.value = '';
-      retry = undefined;
+      if (pending?.controller !== controller) return;
+      confirmMessage();
       refresh();
     } catch (failure) {
-      if (pending === controller) {
+      if (pending?.controller === controller) {
         error.textContent = failure.status ? failure.message : 'Message could not be confirmed. Tap Send to retry.';
-      }
-    } finally {
-      window.clearTimeout(timeout);
-      if (pending === controller) {
         pending = undefined;
         submit.disabled = false;
       }
@@ -83,7 +88,7 @@ export function initChat(root, send, refresh) {
       cursor = 0;
       unread = 0;
       retry = undefined;
-      pending?.abort();
+      pending?.controller.abort();
       pending = undefined;
       messages.replaceChildren();
       empty.hidden = false;
@@ -103,6 +108,7 @@ export function initChat(root, send, refresh) {
       if (message.sequence <= cursor) continue;
       cursor = message.sequence;
       const own = message.playerId === state.me;
+      if (own && message.id === retry?.id) confirmMessage();
       const row = document.createElement('li');
       const author = document.createElement('strong');
       const body = document.createElement('p');

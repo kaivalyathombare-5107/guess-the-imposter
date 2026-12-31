@@ -46,7 +46,7 @@ const REQUEST_TIMEOUT_MS = 12000;
 const SUBMISSION_TIMEOUTS_MS = [8000, 10000, 10000];
 const RECONNECTING = 'Connection interrupted. Reconnecting…';
 const chat = initChat(document.querySelector('#room-chat'),
-  (message, signal) => request('chat', message, signal), () => schedulePoll(0));
+  (message, signal) => retryRequest('chat', message, SUBMISSION_TIMEOUTS_MS, signal), () => schedulePoll(0));
 const html = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
@@ -89,14 +89,19 @@ function remember(next) {
   } catch { /* The game still works if storage is disabled. */ }
 }
 
-async function request(action, data, signal, timeoutMs = REQUEST_TIMEOUT_MS) {
+async function request(action, data, signal, timeoutMs = signal ? null : REQUEST_TIMEOUT_MS) {
   const headers = seat ? { 'X-Room': seat.code, 'X-Seat': seat.token } : {};
-  const controller = signal ? null : new AbortController();
-  const timeout = controller && window.setTimeout(() => controller.abort(), timeoutMs);
-  signal ??= controller.signal;
+  const controller = timeoutMs === null ? null : new AbortController();
+  const cancel = () => controller.abort();
+  if (controller && signal) {
+    if (signal.aborted) cancel();
+    else signal.addEventListener('abort', cancel, { once: true });
+  }
+  const timeout = controller && window.setTimeout(cancel, timeoutMs);
+  const requestSignal = controller?.signal ?? signal;
   try {
-    const result = await fetch('/api/' + action, data === undefined ? { headers, signal } : {
-      method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(data), signal,
+    const result = await fetch('/api/' + action, data === undefined ? { headers, signal: requestSignal } : {
+      method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(data), signal: requestSignal,
     });
     if (result.status === 204) return null;
     const payload = await result.json().catch(() => null);
@@ -106,16 +111,20 @@ async function request(action, data, signal, timeoutMs = REQUEST_TIMEOUT_MS) {
     if (!payload) throw new Error('Invalid server response.');
     return payload;
   } finally {
-    if (controller) window.clearTimeout(timeout);
+    if (controller) {
+      window.clearTimeout(timeout);
+      signal?.removeEventListener('abort', cancel);
+    }
   }
 }
 
-async function retryRequest(action, data, timeouts, isConfirmed = () => false) {
+async function retryRequest(action, data, timeouts, signal) {
   for (let attempt = 0; ; attempt++) {
-    if (isConfirmed()) return null;
+    if (signal?.aborted) return null;
     try {
-      return await request(action, data, undefined, timeouts[attempt]);
+      return await request(action, data, signal, timeouts[attempt]);
     } catch (error) {
+      if (signal?.aborted) return null;
       const transient = !error.status || error.status >= 500 || error.code === 'room_busy';
       if (!transient || attempt + 1 >= timeouts.length || !navigator.onLine) throw error;
       await new Promise(resolve => window.setTimeout(resolve, 300 * (attempt + 1) + Math.random() * 200));
@@ -650,7 +659,7 @@ function confirmSubmission() {
   if (!pending || !state?.round || pending.roundKey !== roundKey()) return;
   const accepted = pending.action === 'clue' ? state.round.submitted : state.round.vote === pending.target;
   if (accepted) {
-    pending.confirmed = true;
+    pending.controller.abort();
     pending.resolve(null);
   }
 }
@@ -701,6 +710,7 @@ async function poll() {
       playersDialog.close();
       invite = seat.code;
       remember(null);
+      pendingSubmission?.controller.abort();
       pendingSubmission?.resolve(null);
       state = null;
       chat.update(null);
@@ -774,12 +784,12 @@ async function act(action, data = {}, control) {
     const path = roomEntry ? action : action + syncQuery();
     let next;
     if (isSubmission) {
-      const submission = { action, roundKey: roundKey(), target: data.target, confirmed: false };
+      const submission = { action, roundKey: roundKey(), target: data.target, controller: new AbortController() };
       const confirmation = new Promise(resolve => { submission.resolve = resolve; });
       pendingSubmission = submission;
       schedulePoll(900);
       next = await Promise.race([
-        retryRequest(path, data, SUBMISSION_TIMEOUTS_MS, () => submission.confirmed || seat !== actingSeat),
+        retryRequest(path, data, SUBMISSION_TIMEOUTS_MS, submission.controller.signal),
         confirmation,
       ]);
       if (seat !== actingSeat) return;

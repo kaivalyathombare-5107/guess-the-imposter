@@ -528,7 +528,10 @@ test('a heartbeat conflict still returns room state and repeated clue writes cou
 
   const start = await game.handleAsync('start', {}, host);
   const clue = { clue: 'My clue', stage: start.stage, match: start.match, round: start.round.number };
-  await Promise.all(seats.map(seat => game.handleAsync('clue', clue, seat)));
+  const beforeBatch = (await store.get(code)).version;
+  const responses = await Promise.all(seats.map(seat => game.handleAsync('clue', clue, seat)));
+  assert.ok(responses.every(response => response.round.received === 3 && response.round.submitted));
+  assert.equal((await store.get(code)).version, beforeBatch + 1);
   await game.handleAsync('clue', clue, host);
   const result = await game.handleAsync('state', {}, host);
   assert.equal(result.round.received, 3);

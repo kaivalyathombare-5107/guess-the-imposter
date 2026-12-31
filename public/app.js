@@ -43,7 +43,7 @@ let managedPlayersKey = '';
 const symbols = { create: '+', join: '→' };
 const POLL_TIMEOUT_MS = 10000;
 const REQUEST_TIMEOUT_MS = 12000;
-const SUBMISSION_TIMEOUTS_MS = [2200, 3500, 4500];
+const SUBMISSION_TIMEOUTS_MS = [3000, 4000, 4500];
 const RECONNECTING = 'Connection interrupted. Reconnecting…';
 const chat = initChat(document.querySelector('#room-chat'),
   (message, signal) => request('chat', message, signal), () => schedulePoll(0));

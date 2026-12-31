@@ -329,6 +329,7 @@ function generateCode() {
 
 const PRESENCE_INTERVAL_MS = 20 * 1000;
 const MAX_CAS_RETRIES = 12;
+const SUBMISSION_BATCH_MS = 35;
 
 function nextHeartbeat(player) {
   return player.lastSeen + PRESENCE_INTERVAL_MS + (Number.parseInt(player.id.slice(0, 2), 16) || 0) * 40;
@@ -485,8 +486,11 @@ export function createGame(clock = Date.now, store = null) {
   }
 
   function applyMemberAction(room, action, data, player, now, feed) {
-    room.touched = now;
-    player.lastSeen = now;
+    const isSubmission = action === 'clue' || action === 'vote';
+    if (!isSubmission) {
+      room.touched = now;
+      player.lastSeen = now;
+    }
     if (action === 'chat') return sendChat(room, data, player, now);
 
     if (action === 'leave') {
@@ -565,8 +569,11 @@ export function createGame(clock = Date.now, store = null) {
       }
     }
 
-    if (action === 'clue' || action === 'vote') room.revision++;
-    else markRoomChanged(room);
+    if (isSubmission) {
+      room.touched = now;
+      player.lastSeen = now;
+      room.revision++;
+    } else markRoomChanged(room);
     return { result: view(room, player, now, feed), deleted: false };
   }
 
@@ -612,15 +619,62 @@ export function createGame(clock = Date.now, store = null) {
     if (!store) return handle(action, data, session);
     if (action !== 'clue' && action !== 'vote') return handleStored(action, data, session, feed);
     const code = typeof session.code === 'string' ? session.code.trim().toUpperCase() : '';
-    const previous = submissions.get(code);
-    const pending = (previous?.catch(() => {}) ?? Promise.resolve())
-      .then(() => handleStored(action, data, session, feed));
-    submissions.set(code, pending);
-    try {
-      return await pending;
-    } finally {
-      if (submissions.get(code) === pending) submissions.delete(code);
+    if (!code || !session.token) fail(404, 'Your seat expired. Create or join another room.');
+    const existing = submissions.get(code);
+    const queue = existing ?? [];
+    const result = new Promise((resolve, reject) => queue.push({ action, data, session, feed, resolve, reject }));
+    if (!existing) {
+      submissions.set(code, queue);
+      void drainSubmissions(code, queue);
     }
+    return result;
+  }
+
+  async function drainSubmissions(code, queue) {
+    while (queue.length) {
+      await delay(SUBMISSION_BATCH_MS);
+      const batch = queue.splice(0, 10);
+      try {
+        const outcomes = await submitBatch(code, batch);
+        for (const [index, outcome] of outcomes.entries()) {
+          if (outcome.error) batch[index].reject(outcome.error);
+          else batch[index].resolve(outcome.result);
+        }
+      } catch (error) {
+        for (const request of batch) request.reject(error);
+      }
+    }
+    submissions.delete(code);
+  }
+
+  async function submitBatch(code, batch) {
+    for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
+      const now = clock();
+      const entry = await store.get(code);
+      const room = entry ? deserializeRoom(entry.data) : null;
+      let changed = room ? maintainRoom(room, now) : false;
+      const outcomes = batch.map(request => {
+        try {
+          const player = requirePlayer(room, request.session);
+          const submission = applyMemberAction(room, request.action, request.data, player, now, request.feed);
+          if (!submission.unchanged) changed = true;
+          return { player, feed: request.feed };
+        } catch (error) {
+          return { error };
+        }
+      });
+      if (changed) {
+        const committed = room.players.length
+          ? await store.replace(code, entry.version, serializeRoom(room))
+          : await store.remove(code, entry.version);
+        if (!committed) {
+          await delay(randomInt(15, 75) * Math.min(attempt + 1, 5));
+          continue;
+        }
+      }
+      return outcomes.map(outcome => outcome.error ? outcome : { result: view(room, outcome.player, now, outcome.feed) });
+    }
+    fail(409, 'Busy room — please try that again.', 'room_busy');
   }
 
   async function handleStored(action, data, session, feed) {

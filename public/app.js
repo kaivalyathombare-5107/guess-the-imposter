@@ -23,7 +23,7 @@ if (invite && seat?.code !== invite) seat = null;
 let state;
 let catalog;
 let busy = false;
-let pendingSubmission;
+let pendingGameWrite;
 let pollTimer;
 let pollController;
 let unchangedPolls = 0;
@@ -43,10 +43,10 @@ let managedPlayersKey = '';
 const symbols = { create: '+', join: '→' };
 const POLL_TIMEOUT_MS = 10000;
 const REQUEST_TIMEOUT_MS = 12000;
-const SUBMISSION_TIMEOUTS_MS = [8000, 10000, 10000];
+const GAME_WRITE_TIMEOUTS_MS = [8000, 10000, 10000];
 const RECONNECTING = 'Connection interrupted. Reconnecting…';
 const chat = initChat(document.querySelector('#room-chat'),
-  (message, signal) => retryRequest('chat', message, SUBMISSION_TIMEOUTS_MS, signal), () => schedulePoll(0));
+  (message, signal) => retryRequest('chat', message, GAME_WRITE_TIMEOUTS_MS, signal), () => schedulePoll(0));
 const html = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
@@ -654,10 +654,17 @@ function applyStateUpdate(next) {
   return changed || Boolean(next.chat?.length);
 }
 
-function confirmSubmission() {
-  const pending = pendingSubmission;
-  if (!pending || !state?.round || pending.roundKey !== roundKey()) return;
-  const accepted = pending.action === 'clue' ? state.round.submitted : state.round.vote === pending.target;
+function confirmGameWrite() {
+  const pending = pendingGameWrite;
+  if (!pending || !state) return;
+  const sameRound = pending.roundKey === roundKey();
+  let accepted;
+  switch (pending.action) {
+    case 'start': accepted = state.match > pending.match && state.phase !== 'lobby'; break;
+    case 'advance': accepted = !sameRound || state.round?.phase !== pending.phase; break;
+    case 'clue': accepted = sameRound && state.round?.submitted; break;
+    case 'vote': accepted = sameRound && state.round?.vote === pending.target; break;
+  }
   if (accepted) {
     pending.controller.abort();
     pending.resolve(null);
@@ -665,11 +672,11 @@ function confirmSubmission() {
 }
 
 function canPoll() {
-  return seat && (!busy || pendingSubmission) && !pollController && !document.hidden && navigator.onLine;
+  return seat && (!busy || pendingGameWrite) && !pollController && !document.hidden && navigator.onLine;
 }
 
 function pollInterval() {
-  if (pendingSubmission) return pollFailures ? 1800 : 1000;
+  if (pendingGameWrite) return pollFailures ? 1800 : 1000;
   if (!state && pollFailures) return Math.min(3000, 350 * 2 ** (pollFailures - 1));
   if (pollFailures) return Math.min(8000, 1000 * 2 ** (pollFailures - 1));
   const connection = navigator.connection;
@@ -701,7 +708,7 @@ async function poll() {
     pollLatency = pollLatency ? (pollLatency + elapsed) / 2 : elapsed;
     pollFailures = 0;
     unchangedPolls = applyStateUpdate(next) ? 0 : unchangedPolls + 1;
-    confirmSubmission();
+    confirmGameWrite();
     moreChat = next?.moreChat === true;
     if (errorTarget()?.textContent === RECONNECTING) errorMessage('');
   } catch (error) {
@@ -710,8 +717,8 @@ async function poll() {
       playersDialog.close();
       invite = seat.code;
       remember(null);
-      pendingSubmission?.controller.abort();
-      pendingSubmission?.resolve(null);
+      pendingGameWrite?.controller.abort();
+      pendingGameWrite?.resolve(null);
       state = null;
       chat.update(null);
       updateCountdown();
@@ -756,7 +763,7 @@ function clearRoomState() {
 
 async function act(action, data = {}, control) {
   if (busy) return;
-  const isSubmission = action === 'clue' || action === 'vote';
+  const recoverableWrite = action === 'clue' || action === 'vote' || action === 'start' || action === 'advance';
   const actingSeat = seat;
   busy = true;
   unchangedPolls = 0;
@@ -778,18 +785,19 @@ async function act(action, data = {}, control) {
     status.textContent = pending;
   }
   try {
-    if (action === 'clue' || action === 'vote' || action === 'advance') Object.assign(data, {
+    if (action === 'start') data.match = state.match;
+    if (recoverableWrite && state.round) Object.assign(data, {
       round: state.round.number, phase: state.round.phase, stage: state.stage, match: state.match,
     });
     const path = roomEntry ? action : action + syncQuery();
     let next;
-    if (isSubmission) {
-      const submission = { action, roundKey: roundKey(), target: data.target, controller: new AbortController() };
-      const confirmation = new Promise(resolve => { submission.resolve = resolve; });
-      pendingSubmission = submission;
+    if (recoverableWrite) {
+      const pending = { action, roundKey: roundKey(), ...data, controller: new AbortController() };
+      const confirmation = new Promise(resolve => { pending.resolve = resolve; });
+      pendingGameWrite = pending;
       schedulePoll(900);
       next = await Promise.race([
-        retryRequest(path, data, SUBMISSION_TIMEOUTS_MS, submission.controller.signal),
+        retryRequest(path, data, GAME_WRITE_TIMEOUTS_MS, pending.controller.signal),
         confirmation,
       ]);
       if (seat !== actingSeat) return;
@@ -836,7 +844,7 @@ async function act(action, data = {}, control) {
     }
     errorMessage(error.status ? error.message : 'Could not reach the game. Try again.');
   } finally {
-    pendingSubmission = undefined;
+    pendingGameWrite = undefined;
     if (control?.isConnected) control.disabled = false;
     if (back?.isConnected) back.disabled = false;
     if (form?.isConnected) {

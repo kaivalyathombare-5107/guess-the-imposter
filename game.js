@@ -534,6 +534,12 @@ export function createGame(clock = Date.now, store = null) {
         room.tables = [];
         delete room.chat;
       } else {
+        if (data.match !== undefined && data.match !== room.match) {
+          if (data.match === room.match - 1 && room.phase !== 'lobby') {
+            return { result: view(room, player, now, feed), unchanged: true };
+          }
+          fail(409, 'This lobby has moved on.');
+        }
         if (room.phase !== 'lobby') fail(409, 'This game has already started.');
         if (room.players.length < modes.quick.min) fail(409, 'Invite more players to start.');
         const max = roomCapacity(room);

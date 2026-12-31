@@ -447,6 +447,10 @@ test('shared store persists rooms across separate game instances and retries con
   ]);
   assert.equal(starts.filter(result => result.status === 'fulfilled').length, 1);
   assert.equal(starts.find(result => result.status === 'rejected').reason.status, 409);
+  const startedVersion = (await store.get(code)).version;
+  const retriedStart = await instanceB.handleAsync('start', { match: 0 }, seats[1]);
+  assert.equal(retriedStart.match, 1);
+  assert.equal((await store.get(code)).version, startedVersion);
   const snapshots = await Promise.all(seats.map((seat, i) =>
     (i % 2 === 0 ? instanceA : instanceB).handleAsync('state', {}, seat)));
   assert.ok(snapshots.every(state => state.match === 1));

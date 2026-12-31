@@ -177,7 +177,10 @@ export async function handleRequest(req, res) {
   } catch (error) {
     const status = error.status || (error instanceof SyntaxError ? 400 : 500);
     if (status === 500) console.error(error);
-    json(res, status, { error: error.status ? error.message : status === 400 ? 'Invalid request.' : 'The server could not finish that request.' });
+    json(res, status, {
+      error: error.status ? error.message : status === 400 ? 'Invalid request.' : 'The server could not finish that request.',
+      code: error.status ? error.code : undefined,
+    });
   }
 }
 

@@ -501,6 +501,40 @@ test('shared store persists rooms across separate game instances and retries con
   await assert.rejects(() => instanceA.handleAsync('state', {}, seats[0]), { status: 404 });
 });
 
+test('a heartbeat conflict still returns room state and repeated clue writes count once', async () => {
+  let now = 1000;
+  const store = createMemoryStore({ ttlMs: roomTtlMs, clock: () => now });
+  const game = createGame(() => now, store);
+  const created = await game.handleAsync('create', { name: 'Host', pack: 'random' });
+  const code = created.state.code;
+  const seats = [{ code, token: created.token }];
+  for (const name of ['Two', 'Three']) {
+    const joined = await game.handleAsync('join', { code, name });
+    seats.push({ code, token: joined.token });
+  }
+
+  now += 35000;
+  const replace = store.replace;
+  let heartbeatConflicts = 0;
+  store.replace = async () => {
+    heartbeatConflicts++;
+    return false;
+  };
+  const [host] = seats;
+  const lobby = await game.handleAsync('state', {}, host);
+  assert.equal(lobby.players.length, 3);
+  assert.equal(heartbeatConflicts, 1);
+  store.replace = replace;
+
+  const start = await game.handleAsync('start', {}, host);
+  const clue = { clue: 'My clue', stage: start.stage, match: start.match, round: start.round.number };
+  await Promise.all(seats.map(seat => game.handleAsync('clue', clue, seat)));
+  await game.handleAsync('clue', clue, host);
+  const result = await game.handleAsync('state', {}, host);
+  assert.equal(result.round.received, 3);
+  assert.equal(result.revision, start.revision + 3);
+});
+
 test('upstash store sends atomic SET NX and Lua CAS commands with 2-hour TTL', async () => {
   const calls = [];
   const mem = new Map();

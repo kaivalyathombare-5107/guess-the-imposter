@@ -87,10 +87,10 @@ function remember(next) {
   } catch { /* The game still works if storage is disabled. */ }
 }
 
-async function request(action, data, signal) {
+async function request(action, data, signal, timeoutMs = REQUEST_TIMEOUT_MS) {
   const headers = seat ? { 'X-Room': seat.code, 'X-Seat': seat.token } : {};
   const controller = signal ? null : new AbortController();
-  const timeout = controller && window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeout = controller && window.setTimeout(() => controller.abort(), timeoutMs);
   signal ??= controller.signal;
   try {
     const result = await fetch('/api/' + action, data === undefined ? { headers, signal } : {
@@ -98,11 +98,25 @@ async function request(action, data, signal) {
     });
     if (result.status === 204) return null;
     const payload = await result.json().catch(() => null);
-    if (!result.ok) throw Object.assign(new Error(payload?.error || `Server error (${result.status}).`), { status: result.status });
+    if (!result.ok) throw Object.assign(new Error(payload?.error || `Server error (${result.status}).`), {
+      status: result.status, code: payload?.code,
+    });
     if (!payload) throw new Error('Invalid server response.');
     return payload;
   } finally {
     if (controller) window.clearTimeout(timeout);
+  }
+}
+
+async function retryRequest(action, data, timeoutMs) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await request(action, data, undefined, timeoutMs);
+    } catch (error) {
+      const transient = !error.status || error.status >= 500 || error.code === 'room_busy';
+      if (!transient || attempt >= 2 || !navigator.onLine) throw error;
+      await new Promise(resolve => window.setTimeout(resolve, 300 * (attempt + 1) + Math.random() * 200));
+    }
   }
 }
 
@@ -632,6 +646,7 @@ function canPoll() {
 }
 
 function pollInterval() {
+  if (!state && pollFailures) return Math.min(3000, 350 * 2 ** (pollFailures - 1));
   if (pollFailures) return Math.min(8000, 1000 * 2 ** (pollFailures - 1));
   const connection = navigator.connection;
   const slow = connection?.saveData || /^(slow-)?2g$/.test(connection?.effectiveType) || pollLatency > 650;
@@ -737,7 +752,8 @@ async function act(action, data = {}, control) {
     if (action === 'clue' || action === 'vote' || action === 'advance') Object.assign(data, {
       round: state.round.number, phase: state.round.phase, stage: state.stage, match: state.match,
     });
-    const next = await request(roomEntry ? action : action + syncQuery(), data);
+    const path = roomEntry ? action : action + syncQuery();
+    const next = action === 'clue' || action === 'vote' ? await retryRequest(path, data) : await request(path, data);
     pollFailures = 0;
     if (roomEntry) {
       remember({ token: next.token, code: next.state.code });
@@ -931,7 +947,7 @@ async function loadInvitePreview(code) {
 }
 
 try {
-  catalog = await request('catalog');
+  catalog = await retryRequest('catalog', undefined, 5000);
   if (seat) {
     await poll();
   } else if (invite) {

@@ -9,11 +9,19 @@ export const roomTtlMs = 2 * 60 * 60 * 1000;
 export const playerTimeoutMs = 2 * 60 * 1000;
 export const modes = {
   quick: { name: 'Quick Game', min: 3, max: 6 },
-  tournament: { name: 'Office Tournament', min: 9, max: 10 },
+  tournament: { name: 'Office Tournament', min: 7, max: 10 },
 };
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const TABLE_MAX_PLAYERS = 8;
 const CHAT_MESSAGES_PER_SEAT = 1000 / 64;
+
+function modeForCount(count) {
+  return count < modes.tournament.min ? 'quick' : 'tournament';
+}
+
+function roomCapacity(room) {
+  return room.phase === 'lobby' ? modes.tournament.max : modes[room.mode].max;
+}
 
 function shuffle(values) {
   const items = [...values];
@@ -163,6 +171,11 @@ function isHost(room, player) {
   return room.players[0] === player || player.coHost === true;
 }
 
+function markRoomChanged(room, rosterChanged = false) {
+  room.structureRevision = ++room.revision;
+  if (rosterChanged) room.rosterRevision = room.revision;
+}
+
 function maintainRoom(room, now) {
   let initialized = false;
   for (const player of room.players) {
@@ -173,7 +186,7 @@ function maintainRoom(room, now) {
   const absent = room.players.filter(player => now - player.lastSeen >= playerTimeoutMs);
   if (absent.length) removePlayers(room, new Set(absent));
   const changed = advanceExpiredRounds(room, now) || absent.length > 0;
-  if (changed) room.revision++;
+  if (changed) markRoomChanged(room, absent.length > 0);
   return changed || initialized;
 }
 
@@ -272,6 +285,8 @@ export function serializeRoom(room) {
     phase: room.phase,
     match: room.match,
     revision: room.revision,
+    structureRevision: room.structureRevision,
+    rosterRevision: room.rosterRevision,
     touched: room.touched,
     players: room.players.map(({ id, token, name, lastSeen, coHost }) => ({ id, token, name, lastSeen, coHost })),
     tables: room.tables.map(serializeTable),
@@ -294,6 +309,8 @@ export function deserializeRoom(data) {
     phase: data.phase,
     match: data.match,
     revision: data.revision ?? 0,
+    structureRevision: data.structureRevision ?? data.revision ?? 0,
+    rosterRevision: data.rosterRevision ?? data.revision ?? 0,
     touched: data.touched,
     players,
     tables: (data.tables || []).map(t => deserializeTable(t, playerById)),
@@ -315,6 +332,22 @@ const MAX_CAS_RETRIES = 6;
 
 export function createGame(clock = Date.now, store = null) {
   const rooms = new Map();
+  const readHints = new Map();
+
+  function rememberRead(room, version, now) {
+    if (!store.getIfChanged) return;
+    let deadline = now + PRESENCE_INTERVAL_MS;
+    for (const player of room.players) deadline = Math.min(deadline, player.lastSeen + playerTimeoutMs);
+    for (const table of room.tables) {
+      if (table.round.phase === 'reveal') deadline = Math.min(deadline, table.round.advanceAt ?? now);
+    }
+    const presence = new Map(room.players.map(player => [player.token, player.lastSeen + PRESENCE_INTERVAL_MS]));
+    readHints.delete(room.code);
+    readHints.set(room.code, {
+      deadline, presence, version, revision: room.revision, match: room.match, chatLength: room.chat?.length ?? 0,
+    });
+    if (readHints.size > 32) readHints.delete(readHints.keys().next().value);
+  }
 
   function locate(code) {
     return rooms.get(typeof code === 'string' ? code.trim().toUpperCase() : '');
@@ -326,7 +359,7 @@ export function createGame(clock = Date.now, store = null) {
       coHost: name === room.players[0]?.name,
     };
     room.players.push(player);
-    room.revision++;
+    markRoomChanged(room, true);
     if (room.phase === 'active' && room.stage !== 'final') {
       const tableSize = table => table.players.length + (table.waiting?.length ?? 0);
       const table = room.tables
@@ -343,19 +376,32 @@ export function createGame(clock = Date.now, store = null) {
       ? feed.chatAfter : 0;
     const limit = Number.isSafeInteger(feed?.chatLimit) && feed.chatLimit > 0 ? Math.min(feed.chatLimit, 50) : undefined;
     const chatEnd = limit === undefined ? undefined : cursor + limit;
-    const chat = feed && room.phase === 'active' ? room.chat?.slice(cursor, chatEnd) ?? [] : undefined;
+    const chat = feed && feed.chat !== false && room.phase === 'active' ? room.chat?.slice(cursor, chatEnd) ?? [] : undefined;
     const moreChat = chat && chatEnd < room.chat?.length;
     if (feed?.revision === room.revision) {
       return chat?.length ? { unchanged: true, chat, moreChat } : { unchanged: true };
     }
-    const state = {
-      code: room.code, mode: room.mode, pack: room.pack, phase: room.phase, stage: room.stage,
-      me: player.id, host: isHost(room, player), hostId: room.players[0]?.id,
-      match: room.match, revision: room.revision, players: room.players.map(member => ({
-        id: member.id, name: member.name, host: isHost(room, member),
-      })),
-    };
     const table = room.tables.find(t => t.players.includes(player));
+    if (feed && feed.structureRevision === room.structureRevision) {
+      const round = table?.round;
+      const patch = { partial: true, revision: room.revision };
+      if (round?.phase === 'clue') patch.progress = { received: round.clues.size, submitted: round.clues.has(player.id) };
+      if (round?.phase === 'vote') patch.progress = { received: round.votes.size, vote: round.votes.get(player.id) ?? null };
+      if (chat?.length) patch.chat = chat;
+      if (moreChat) patch.moreChat = true;
+      return patch;
+    }
+    const state = {
+      code: room.code, mode: room.phase === 'lobby' ? modeForCount(room.players.length) : room.mode,
+      pack: room.pack, phase: room.phase, stage: room.stage,
+      me: player.id, host: isHost(room, player), hostId: room.players[0]?.id,
+      match: room.match, revision: room.revision, structureRevision: room.structureRevision, rosterRevision: room.rosterRevision,
+    };
+    if (!feed || feed.rosterRevision !== room.rosterRevision) {
+      state.players = room.players.map(member => ({
+        id: member.id, name: member.name, host: isHost(room, member),
+      }));
+    }
     if (table) Object.assign(state, {
       table: table.number, tableLead: table.lead?.id, tableCount: room.tables.length, round: roundView(table, player, now), leaderboard: ranking(table),
     });
@@ -377,25 +423,26 @@ export function createGame(clock = Date.now, store = null) {
   }
 
   function configure(data) {
-    if (!Object.hasOwn(modes, data.mode) || !packs.has(data.pack)) fail(400, 'Choose a game mode and a category.');
-    return { mode: data.mode, pack: data.pack };
+    if (!packs.has(data.pack)) fail(400, 'Choose a word theme.');
+    return { pack: data.pack };
   }
 
   function previewPayload(room) {
     if (!room) fail(404, 'Room not found. Check the link or code and try again.');
     const packInfo = packs.get(room.pack);
-    const modeInfo = modes[room.mode];
+    const mode = room.phase === 'lobby' ? modeForCount(room.players.length) : room.mode;
+    const maxPlayers = roomCapacity(room);
     return {
       code: room.code,
-      mode: room.mode,
-      modeName: modeInfo.name,
+      mode,
+      modeName: modes[mode].name,
       pack: room.pack,
       packName: packInfo.name,
       phase: room.phase,
       playerCount: room.players.length,
-      maxPlayers: modeInfo.max,
+      maxPlayers,
       hostName: room.players[0]?.name ?? 'Host',
-      open: room.phase !== 'finished' && room.players.length < modeInfo.max,
+      open: room.phase !== 'finished' && room.players.length < maxPlayers,
     };
   }
 
@@ -403,7 +450,7 @@ export function createGame(clock = Date.now, store = null) {
     const name = clean(data.name, 24, 'Enter a name of 1–24 characters.');
     if (!room) fail(404, 'Room not found. Check the code and try again.');
     if (room.phase === 'finished') fail(409, 'This game has ended. Ask the host to open a rematch.');
-    if (room.players.length >= modes[room.mode].max) fail(409, 'This room is full.');
+    if (room.players.length >= roomCapacity(room)) fail(409, 'This room is full.');
     return add(room, name, now);
   }
 
@@ -432,14 +479,14 @@ export function createGame(clock = Date.now, store = null) {
     return { result: { sequence } };
   }
 
-  function applyMemberAction(room, action, data, player, now) {
+  function applyMemberAction(room, action, data, player, now, feed) {
     room.touched = now;
     player.lastSeen = now;
     if (action === 'chat') return sendChat(room, data, player, now);
 
     if (action === 'leave') {
       removePlayers(room, new Set([player]));
-      room.revision++;
+      markRoomChanged(room, true);
       return { result: {}, deleted: !room.players.length };
     }
 
@@ -450,8 +497,8 @@ export function createGame(clock = Date.now, store = null) {
       if (target === player) fail(400, 'Use Leave room to remove your own seat.');
       if (isHost(room, target) && player !== room.players[0]) fail(403, 'Only the primary host can remove a co-host.');
       removePlayers(room, new Set([target]));
-      room.revision++;
-      return { result: view(room, player, now), deleted: false };
+      markRoomChanged(room, true);
+      return { result: view(room, player, now, feed), deleted: false };
     }
 
     if (action === 'start' || action === 'rematch') {
@@ -461,19 +508,21 @@ export function createGame(clock = Date.now, store = null) {
         if (!packs.has(data.pack)) fail(400, 'Choose a category.');
         room.pack = data.pack;
         room.phase = 'lobby';
+        delete room.mode;
         room.stage = undefined;
         room.qualifiers = [];
         room.tables = [];
         delete room.chat;
       } else {
         if (room.phase !== 'lobby') fail(409, 'This game has already started.');
-        const { min, max } = modes[room.mode];
-        if (room.players.length < min) fail(409, 'Invite more players to start.');
-        if (room.players.length > max) fail(409, `This mode allows up to ${max} players.`);
+        if (room.players.length < modes.quick.min) fail(409, 'Invite more players to start.');
+        const max = roomCapacity(room);
+        if (room.players.length > max) fail(409, `This room allows up to ${max} players.`);
+        room.mode = modeForCount(room.players.length);
         const players = shuffle(room.players);
-        const size = Math.ceil(players.length / TABLE_MAX_PLAYERS);
-        const groups = Array.from({ length: size }, () => []);
-        players.forEach((p, i) => groups[i % size].push(p));
+        const tableCount = room.mode === 'tournament' ? 2 : 1;
+        const groups = Array.from({ length: tableCount }, () => []);
+        players.forEach((p, i) => groups[i % tableCount].push(p));
         room.match++;
         room.phase = 'active';
         room.deck = shuffle(packs.get(room.pack).pairs).slice(0, 10);
@@ -506,8 +555,9 @@ export function createGame(clock = Date.now, store = null) {
       }
     }
 
-    room.revision++;
-    return { result: view(room, player, now), deleted: false };
+    if (action === 'clue' || action === 'vote') room.revision++;
+    else markRoomChanged(room);
+    return { result: view(room, player, now, feed), deleted: false };
   }
 
   function handle(action, data = {}, session = {}) {
@@ -548,7 +598,7 @@ export function createGame(clock = Date.now, store = null) {
     return result;
   }
 
-  async function handleAsync(action, data = {}, session = {}) {
+  async function handleAsync(action, data = {}, session = {}, feed) {
     if (!store) return handle(action, data, session);
     const now = clock();
     if (action === 'catalog') return {
@@ -568,7 +618,12 @@ export function createGame(clock = Date.now, store = null) {
     const publicRoom = action === 'join' || action === 'preview';
     const roomCode = publicRoom ? data.code : session.code;
     for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
-      const entry = await store.get(roomCode);
+      const hint = action === 'state' ? readHints.get(roomCode) : undefined;
+      const canCheckVersion = hint && data.revision === hint.revision && now < hint.deadline &&
+        now < hint.presence.get(session.token) && (!hint.chatLength ||
+          data.chatMatch === hint.match && Number.isSafeInteger(data.chatAfter) && data.chatAfter >= hint.chatLength);
+      const entry = canCheckVersion ? await store.getIfChanged(roomCode, hint.version) : await store.get(roomCode);
+      if (entry?.unchanged) return { unchanged: true };
       let room = entry ? deserializeRoom(entry.data) : null;
       let version = entry?.version;
       if (!publicRoom) requirePlayer(room, session);
@@ -592,16 +647,18 @@ export function createGame(clock = Date.now, store = null) {
             room.touched = now;
             player.lastSeen = now;
             if (!await store.replace(room.code, version, serializeRoom(room))) continue;
+            version++;
           }
+          rememberRead(room, version, now);
           return view(room, player, now, data);
         }
-        const { result, deleted, unchanged } = applyMemberAction(room, action, data, player, now);
+        const { result, deleted, unchanged } = applyMemberAction(room, action, data, player, now, feed);
         if (unchanged) return result;
         const committed = deleted
           ? await store.remove(room.code, version)
           : await store.replace(room.code, version, serializeRoom(room));
         if (committed) return result;
-        if (action === 'chat' && attempt + 1 < MAX_CAS_RETRIES) {
+        if (attempt + 1 < MAX_CAS_RETRIES) {
           await delay(randomInt(5, 31) * (attempt + 1));
         }
       }

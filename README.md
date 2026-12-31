@@ -8,9 +8,9 @@ Your word is **idli**. Sam says **“steamed.”** Jo says **“crispy.”** Did
 
 ## Pull up a seat
 
-1. One player chooses **Create Room**, picks a word theme, and selects a game mode.
+1. One player chooses **Create Room** and picks a word theme.
 2. Everyone else opens the invite link or chooses **Join Room** and enters the twelve-character room code.
-3. Once enough players have joined, anyone in the room can tap **Start game**. Keep your phone to yourself for the reveal.
+3. Once enough players have joined, anyone in the room can tap **Start game**. The game chooses its mode from the number of players in the room at that moment. Keep your phone to yourself for the reveal.
 
 Choose **Random** to mix word pairs from all the everyday themes.
 
@@ -23,7 +23,7 @@ Players leave immediately when they exit. A seat is also freed after about two m
 | Mode | Players | What you play |
 | --- | ---: | --- |
 | Quick Game | 3–6 | One table, five rounds, one leaderboard. |
-| Office Tournament | 9–10 | Parallel five-round qualifiers, then a five-round final with fresh words and scores reset to zero. |
+| Office Tournament | 7–10 | Parallel five-round qualifiers, then a five-round final with fresh words and scores reset to zero. |
 
 ## Play a round
 

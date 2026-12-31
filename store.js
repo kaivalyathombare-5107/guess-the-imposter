@@ -3,6 +3,14 @@ import tls from 'node:tls';
 
 const KEY_PREFIX = 'owo:room:';
 
+const GET_IF_CHANGED_LUA = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then return false end
+local nl = string.find(raw, '\\n', 1, true)
+if nl and string.sub(raw, 1, nl - 1) == ARGV[1] then return 0 end
+return raw
+`;
+
 const CAS_SET_LUA = `
 local cur = redis.call('GET', KEYS[1])
 if not cur then return 0 end
@@ -138,6 +146,12 @@ function buildRedisStore({ kind, ttlMs, command }) {
       if (!key) return null;
       const raw = await command(['GET', KEY_PREFIX + key]);
       return decodeEnvelope(raw);
+    },
+    async getIfChanged(code, version) {
+      const key = normalizeCode(code);
+      if (!key) return null;
+      const raw = await command(['EVAL', GET_IF_CHANGED_LUA, '1', KEY_PREFIX + key, String(version)]);
+      return raw === 0 ? { unchanged: true } : decodeEnvelope(raw);
     },
     async create(code, data) {
       const key = normalizeCode(code);

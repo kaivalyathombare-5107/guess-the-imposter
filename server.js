@@ -1,7 +1,9 @@
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { createGame, roomTtlMs } from './game.js';
 import { createRoomStoreFromEnv } from './store.js';
 
@@ -22,9 +24,33 @@ function loadAsset(path) {
   if (!staticEntries.has(path)) return null;
   if (!assetCache.has(path)) {
     const [type, file] = staticEntries.get(path);
-    assetCache.set(path, [type, readFileSync(new URL('./public/' + file, import.meta.url))]);
+    const content = readFileSync(new URL('./public/' + file, import.meta.url));
+    const etag = `W/"${createHash('sha256').update(content).digest('base64url')}"`;
+    assetCache.set(path, { type, content, gzip: gzipSync(content), etag });
   }
   return assetCache.get(path);
+}
+
+function sendAsset(req, res, path) {
+  const { type, content, gzip, etag } = loadAsset(path);
+  const headers = { 'Cache-Control': 'no-cache', Vary: 'Accept-Encoding', ETag: etag };
+  const tags = String(req.headers['if-none-match'] ?? '').split(',').map(tag => tag.trim());
+  if (tags.some(tag => tag === '*' || tag.replace(/^W\//, '') === etag.slice(2))) {
+    res.writeHead(304, headers);
+    return res.end();
+  }
+
+  const encodings = String(req.headers['accept-encoding'] ?? '').toLowerCase().split(',')
+    .map(value => value.split(';').map(part => part.trim()));
+  const encoding = encodings.find(([name]) => name === 'gzip') ?? encodings.find(([name]) => name === '*');
+  const quality = encoding?.slice(1).find(param => param.startsWith('q='));
+  const compressed = Boolean(encoding && (quality === undefined || Number(quality.slice(2)) > 0));
+  const body = compressed ? gzip : content;
+  if (compressed) headers['Content-Encoding'] = 'gzip';
+  headers['Content-Type'] = type + '; charset=utf-8';
+  headers['Content-Length'] = body.length;
+  res.writeHead(200, headers);
+  return res.end(body);
 }
 
 function normalizeOrigin(raw) {
@@ -95,19 +121,31 @@ function resolveAction(url) {
   return (url.searchParams.get('__action') || '').replace(/^\/+|\/+$/g, '');
 }
 
+function stateFeed(params) {
+  const sync = params.get('sync');
+  if (sync !== null) {
+    const parts = sync.split('.');
+    if (parts.length !== 5) return { chatLimit: 40 };
+    const [revision, structureRevision, rosterRevision, chatAfter, chatMatch] = parts.map(Number);
+    return { revision, structureRevision, rosterRevision, chatAfter, chatMatch, chatLimit: 40 };
+  }
+  return {
+    chatMatch: Number(params.get('chatMatch')),
+    chatAfter: Number(params.get('chatAfter')),
+    chatLimit: Number(params.get('chatLimit')),
+    revision: Number(params.get('revision') ?? NaN),
+  };
+}
+
 export async function handleRequest(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   const url = new URL(req.url || '/', 'http://localhost');
   const path = url.pathname;
   if (req.method === 'GET' && staticEntries.has(path)) {
-    const [type, content] = loadAsset(path);
-    res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-cache' });
-    return res.end(content);
+    return sendAsset(req, res, path);
   }
   if (req.method === 'GET' && /^\/(?:join|room)\/[A-Za-z0-9]{1,12}\/?$/i.test(path)) {
-    const [type, content] = loadAsset('/');
-    res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-cache' });
-    return res.end(content);
+    return sendAsset(req, res, '/');
   }
   const action = resolveAction(url);
   const headers = req.headers || {};
@@ -122,12 +160,7 @@ export async function handleRequest(req, res) {
       return json(res, 200, await game.handleAsync('preview', { code: url.searchParams.get('code') || '' }));
     }
     if (req.method === 'GET' && reads.has(action)) {
-      const feed = {
-        chatMatch: Number(url.searchParams.get('chatMatch')),
-        chatAfter: Number(url.searchParams.get('chatAfter')),
-        chatLimit: Number(url.searchParams.get('chatLimit')),
-        revision: Number(url.searchParams.get('revision') ?? NaN),
-      };
+      const feed = stateFeed(url.searchParams);
       const payload = await game.handleAsync(action, feed, { code: headers['x-room'], token: headers['x-seat'] });
       if (payload.unchanged && !payload.chat) {
         res.writeHead(204, { 'Cache-Control': 'no-store' });
@@ -137,7 +170,8 @@ export async function handleRequest(req, res) {
     }
     if (req.method === 'POST' && writes.has(action)) {
       const data = await readBody(req);
-      return json(res, 200, await game.handleAsync(action, data, { code: headers['x-room'], token: headers['x-seat'] }));
+      const feed = url.searchParams.has('sync') ? { ...stateFeed(url.searchParams), chat: false } : undefined;
+      return json(res, 200, await game.handleAsync(action, data, { code: headers['x-room'], token: headers['x-seat'] }, feed));
     }
     json(res, 404, { error: 'Page not found.' });
   } catch (error) {

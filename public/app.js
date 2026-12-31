@@ -136,8 +136,7 @@ function inviteScreen() {
   }
   const tiles = Array.from(invitePreview.code).map(ch => `<span class="code-tile" aria-hidden="true">${html(ch)}</span>`).join('');
   const meta = `<div class="invite-meta">
-    <span><strong>${html(invitePreview.modeName)}</strong></span>
-    <span aria-hidden="true">·</span>
+    ${invitePreview.phase === 'lobby' ? '' : `<span><strong>${html(invitePreview.modeName)}</strong></span><span aria-hidden="true">·</span>`}
     <span>${html(invitePreview.packName)}</span>
     <span aria-hidden="true">·</span>
     <span>${invitePreview.playerCount} / ${invitePreview.maxPlayers} players</span>
@@ -175,9 +174,7 @@ function entryForm() {
     create ? 'Choose what your team will play.' : 'Enter the twelve-character code from your host.',
     `<form class="surface room-entry-form" data-form="${page}">
       <label class="field">Your name<input name="name" required maxlength="24" autocomplete="nickname" placeholder="e.g. Sam"></label>
-      ${create ? `<label class="field">Word theme<select name="pack">${packOptions('everyday')}</select></label>
-      <label class="field">Game mode<select name="mode">${Object.entries(catalog.modes).map(([id, mode]) =>
-        `<option value="${html(id)}">${html(mode.name)} · ${mode.min}–${mode.max} players</option>`).join('')}</select></label>` :
+      ${create ? `<label class="field">Word theme<select name="pack">${packOptions('everyday')}</select></label>` :
       `<label class="field">Room code<input class="code-field" name="code" required minlength="12" maxlength="12" value="${html(invite)}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD1234EFGH"></label>`}
       <button class="button primary room-submit" type="submit"><span class="room-submit-label">${create ? 'Create Room' : 'Join Room'}</span><span class="room-submit-icon" aria-hidden="true">${symbols[page]}</span></button>
     </form>
@@ -219,16 +216,19 @@ function renderManagedPlayers() {
 
 function lobby(enteredRoom) {
   const mode = catalog.modes[state.mode];
-  const canStart = state.players.length >= mode.min && state.players.length <= mode.max;
-  const startCaption = state.players.length > mode.max ? `This mode allows up to ${mode.max} players.`
-    : canStart ? 'Anyone in the room can start.' : `Waiting for at least ${mode.min} players.`;
+  const { min } = catalog.modes.quick;
+  const { max } = catalog.modes.tournament;
+  const canStart = state.players.length >= min && state.players.length <= max;
+  const startCaption = state.players.length > max ? `This room allows up to ${max} players.`
+    : canStart ? `Starts as ${mode.name} with ${state.players.length} players. Anyone can start.`
+      : `Waiting for at least ${min} players.`;
   const wasPresent = new Set([...app.querySelectorAll('[data-player]')].map(el => el.dataset.player));
   const roster = state.players.map(p => `<li data-player="${p.id}" class="${wasPresent.has(p.id) ? '' : 'arrival'}"><span class="avatar" aria-hidden="true">${html(Array.from(p.name)[0].toUpperCase())}</span>
     <strong class="list-name">${playerName(p.id)}${p.id === state.me ? ' (you)' : ''}</strong>${hostLabel(p)}</li>`).join('');
   const tiles = Array.from(state.code).map(ch => `<span class="code-tile" aria-hidden="true">${html(ch)}</span>`).join('');
   const link = shareUrl(state.code);
   const canShare = typeof navigator.share === 'function';
-  return shell('The lobby', `${mode.name} · ${packName()}`,
+  return shell('The lobby', packName(),
     `<section class="surface${enteredRoom ? ' room-pass-reveal' : ''}"><p class="meta">ROOM CODE</p>
     <div class="code-board" role="text" aria-label="Room code ${html(state.code.split('').join(' '))}">${tiles}</div>
     <div class="share-box">
@@ -240,7 +240,7 @@ function lobby(enteredRoom) {
       </div>
       <p class="share-note">Anyone with this link joins your room directly.</p>
     </div></section>
-    <section class="surface"><div class="meta-row"><h2>Players</h2><span class="meta">${state.players.length} / ${mode.max}</span>${manageControl()}</div>
+    <section class="surface"><div class="meta-row"><h2>Players</h2><span class="meta">${state.players.length} / ${max}</span>${manageControl()}</div>
     <ul class="roster">${roster}</ul></section>
     ${button('Start game', 'start', 'primary', !canStart)}
     <p class="caption" style="margin-top:12px">${startCaption}</p>
@@ -600,6 +600,33 @@ function accept(next, enteredRoom = false) {
   if (enteredRoom) app.querySelector('h1')?.focus({ preventScroll: true });
 }
 
+function syncQuery() {
+  if (state?.rosterRevision === undefined) return '?sync=';
+  return '?sync=' + [state.revision, state.structureRevision, state.rosterRevision, chat.cursor, state.match].join('.');
+}
+
+function applyStateUpdate(next) {
+  if (!next) return false;
+  if (!next.partial && !next.unchanged) {
+    accept({ ...next, players: next.players ?? state.players });
+    return true;
+  }
+
+  if (next.partial) state.revision = next.revision;
+  const { progress } = next;
+  const round = state.round;
+  const changed = progress && round && (progress.received !== round.received ||
+    progress.submitted !== round.submitted || progress.vote !== round.vote);
+  if (changed) {
+    const ownStatusChanged = progress.submitted !== round.submitted || progress.vote !== round.vote;
+    Object.assign(round, progress);
+    if (ownStatusChanged) render();
+    else updateSubmissionCount();
+  }
+  if (next.chat?.length) chat.update({ ...state, chat: next.chat });
+  return changed || Boolean(next.chat?.length);
+}
+
 function canPoll() {
   return seat && !busy && !pollController && !document.hidden && navigator.onLine;
 }
@@ -610,8 +637,8 @@ function pollInterval() {
   const slow = connection?.saveData || /^(slow-)?2g$/.test(connection?.effectiveType) || pollLatency > 650;
   const idle = unchangedPolls >= 4;
   if (!state || state.phase === 'finished') return slow ? 3000 : 1500;
-  if (slow) return idle ? 2500 : 1400;
-  return idle ? 1100 : 500;
+  if (slow) return idle ? 1500 : 800;
+  return idle ? 1100 : 450;
 }
 
 function schedulePoll(delay = pollInterval()) {
@@ -629,21 +656,13 @@ async function poll() {
   }, POLL_TIMEOUT_MS);
   let moreChat = false;
   try {
-    const params = new URLSearchParams({ chatMatch: state?.match ?? 0, chatAfter: chat.cursor, chatLimit: 40 });
-    if (state?.revision !== undefined) params.set('revision', state.revision);
-    const next = await request('state?' + params, undefined, controller.signal);
+    const next = await request('state' + syncQuery(), undefined, controller.signal);
     if (controller.signal.aborted) throw controller.signal.reason;
     const elapsed = performance.now() - started;
     pollLatency = pollLatency ? (pollLatency + elapsed) / 2 : elapsed;
     pollFailures = 0;
-    if (!next) {
-      unchangedPolls++;
-    } else {
-      unchangedPolls = 0;
-      moreChat = next.moreChat === true;
-      if (next.unchanged) chat.update({ ...state, chat: next.chat });
-      else accept(next);
-    }
+    unchangedPolls = applyStateUpdate(next) ? 0 : unchangedPolls + 1;
+    moreChat = next?.moreChat === true;
     if (errorTarget()?.textContent === RECONNECTING) errorMessage('');
   } catch (error) {
     if (controller.signal.reason?.name === 'AbortError') return;
@@ -718,7 +737,7 @@ async function act(action, data = {}, control) {
     if (action === 'clue' || action === 'vote' || action === 'advance') Object.assign(data, {
       round: state.round.number, phase: state.round.phase, stage: state.stage, match: state.match,
     });
-    const next = await request(action, data);
+    const next = await request(roomEntry ? action : action + syncQuery(), data);
     pollFailures = 0;
     if (roomEntry) {
       remember({ token: next.token, code: next.state.code });
@@ -750,7 +769,7 @@ async function act(action, data = {}, control) {
       } else if (action === 'vote') {
         burstFromElement(control, { count: 20, colors: ['#9aebc9', '#e3fa9f', '#f8f5ff'], speed: 200, gravity: 210, shapes: ['star', 'dot'] });
       }
-      accept(next);
+      applyStateUpdate(next);
     }
   } catch (error) {
     if (action === 'leave') {

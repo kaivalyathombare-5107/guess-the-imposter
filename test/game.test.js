@@ -191,14 +191,22 @@ test('ties and abstentions award the imposter 60; submissions stay private and l
   assert.equal(Object.values(noVotes.round.result.counts).reduce((a, b) => a + b), 0);
 });
 
-for (const [count, finalSize] of [[9, 4], [10, 4]]) {
-  test(`${count}-player office tournament seeds a ${finalSize}-seat final with fresh pairs`, () => {
-    const room = setup('tournament', count);
+test('six players start in Quick Game even if an older client asked for a tournament', () => {
+  const room = setup('tournament', 6);
+  const started = room.action(room.seats[0], 'start');
+  assert.equal(started.mode, 'quick');
+  assert.equal(started.tableCount, 1);
+});
+
+for (const count of [7, 8, 9, 10]) {
+  test(`${count}-player office tournament seeds a four-seat final with fresh pairs`, () => {
+    const finalSize = 4;
+    const room = setup('quick', count);
     const preview = room.game.handle('preview', { code: room.code });
     assert.equal(preview.maxPlayers, 10);
     assert.equal(preview.open, count < 10);
     if (count === 10) assert.throws(() => room.game.handle('join', { code: room.code, name: 'Extra' }), { status: 409 });
-    room.action(room.seats[0], 'start', {});
+    assert.equal(room.action(room.seats[0], 'start', {}).mode, 'tournament');
     if (count === 10) assert.throws(() => room.game.handle('join', { code: room.code, name: 'Extra' }), { status: 409 });
     assert.throws(() => room.game.handle('state', {}, { code: room.code, token: 'missing' }), { status: 404 });
     assert.throws(() => room.game.handle('chat', { match: 1, id: 'unseated', text: 'Hello' },
@@ -209,6 +217,7 @@ for (const [count, finalSize] of [[9, 4], [10, 4]]) {
       if (!groups.has(table)) groups.set(table, []);
       groups.get(table).push(seat);
     }
+    assert.deepEqual([...groups.values()].map(seats => seats.length).sort(), [Math.floor(count / 2), Math.ceil(count / 2)]);
     const host = room.seats[0];
     const otherTable = room.seats.find(seat => room.state(seat).table !== room.state(host).table);
     const message = { match: 1, id: 'first', text: 'Compare the clues', name: 'Fake name' };
@@ -221,7 +230,6 @@ for (const [count, finalSize] of [[9, 4], [10, 4]]) {
     const qualifierPairs = new Set();
     for (let round = 0; round < 5; round++) {
       for (const seats of groups.values()) {
-        assert.ok(seats.length >= 4 && seats.length <= 8);
         const { result } = groupRound(room, seats, (odd, players) =>
           players.map((p, i) => p.me === odd.me ? players[(i + 1) % players.length].me : odd.me));
         const { common, odd } = result[0].round.result;
@@ -256,20 +264,20 @@ for (const [count, finalSize] of [[9, 4], [10, 4]]) {
     }
     assert.equal(room.state(eliminated).chat, undefined);
     assert.throws(() => room.game.handle('chat', message, host), { status: 409 });
+    if (count === 7) room.action(room.seats[1], 'leave');
     room.action(host, 'rematch', { pack: 'software' });
-    room.action(host, 'start');
+    assert.equal(room.action(host, 'start').mode, count === 7 ? 'quick' : 'tournament');
     assert.deepEqual(room.state(host).chat, []);
     assert.throws(() => room.game.handle('chat', message, host), { status: 409 });
   });
 }
 
-test('Quick Game admits six players and rejects a seventh before and after start', () => {
+test('a six-player lobby has room for a seventh until Quick Game starts', () => {
   const room = setup('quick', 6);
   const preview = room.game.handle('preview', { code: room.code });
-  assert.equal(preview.maxPlayers, 6);
-  assert.equal(preview.open, false);
+  assert.equal(preview.maxPlayers, 10);
+  assert.equal(preview.open, true);
   const join = () => room.game.handle('join', { code: room.code, name: 'Seventh player' });
-  assert.throws(join, { status: 409 });
   assert.equal(room.action(room.seats[0], 'start').leaderboard.length, 6);
   assert.throws(join, { status: 409 });
 });
@@ -381,6 +389,7 @@ test('incremental state sends chat and game changes without resending unchanged 
   room.action(host, 'start');
   const state = room.state(guest);
   const feed = { revision: state.revision, chatMatch: state.match, chatAfter: 0, chatLimit: 1 };
+  const compact = { ...feed, structureRevision: state.structureRevision, rosterRevision: state.rosterRevision };
   assert.deepEqual(room.game.handle('state', feed, guest), { unchanged: true });
   room.action(host, 'chat', { id: 'first', text: 'First' });
   room.action(other, 'chat', { id: 'second', text: 'Second' });
@@ -391,12 +400,19 @@ test('incremental state sends chat and game changes without resending unchanged 
   const second = room.game.handle('state', { ...feed, chatAfter: 1 }, guest);
   assert.equal(second.moreChat, false);
   assert.deepEqual(second.chat.map(message => message.text), ['Second']);
+  room.action(host, 'clue', { clue: 'Private hint' });
+  const progress = room.game.handle('state', { ...compact, chatAfter: 2 }, guest);
+  assert.deepEqual(progress, { partial: true, revision: state.revision + 1, progress: { received: 1, submitted: false } });
   room.action(host, 'advance');
-  const changed = room.game.handle('state', { ...feed, chatAfter: 2 }, guest);
+  const changed = room.game.handle('state', { ...compact, chatAfter: 2 }, guest);
   assert.notEqual(changed.revision, feed.revision);
   assert.equal(changed.round.phase, 'discussion');
+  assert.equal(changed.players, undefined);
   assert.deepEqual(changed.chat, []);
   assert.equal(room.state(guest).chat.length, 2);
+  room.game.handle('join', { code: room.code, name: 'Late guest' });
+  const joined = room.game.handle('state', compact, guest);
+  assert.ok(joined.players.some(player => player.name === 'Late guest'));
 });
 
 test('shared store persists rooms across separate game instances and retries concurrent writes', async () => {
@@ -502,6 +518,10 @@ test('upstash store sends atomic SET NX and Lua CAS commands with 2-hour TTL', a
       const targetKey = rest[1];
       const expectedVer = rest[2];
       const cur = mem.get(targetKey);
+      if (args[1].includes('return raw')) {
+        const result = !cur ? null : cur.split('\n')[0] === expectedVer ? 0 : cur;
+        return { ok: true, json: async () => ({ result }) };
+      }
       if (args[1].includes('DEL')) {
         if (!cur) return { ok: true, json: async () => ({ result: 1 }) };
         if (cur.split('\n')[0] !== expectedVer) return { ok: true, json: async () => ({ result: 0 }) };
@@ -521,13 +541,20 @@ test('upstash store sends atomic SET NX and Lua CAS commands with 2-hour TTL', a
     ttlMs: roomTtlMs,
     fetchImpl: fakeFetch,
   });
-  const instA = createGame(Date.now, store);
-  const instB = createGame(Date.now, store);
+  let now = 1000;
+  const instA = createGame(() => now, store);
+  const instB = createGame(() => now, store);
 
   const created = await instA.handleAsync('create', { name: 'Alice', pack: 'design', mode: 'quick' });
   const joined = await instB.handleAsync('join', { code: created.state.code, name: 'Bob' });
-  const seen = await instA.handleAsync('state', {}, { code: created.state.code, token: created.token });
+  const host = { code: created.state.code, token: created.token };
+  const seen = await instA.handleAsync('state', {}, host);
   assert.equal(seen.players.length, 2);
+  const feed = { revision: seen.revision };
+  assert.deepEqual(await instA.handleAsync('state', feed, host), { unchanged: true });
+  assert.match(calls.at(-1)[1], /return raw/);
+  await instB.handleAsync('join', { code: host.code, name: 'Sam' });
+  assert.equal((await instA.handleAsync('state', feed, host)).players.length, 3);
 
   // Confirm TTL is 7200s on SET and CAS EVAL.
   const setCall = calls.find(c => c[0] === 'SET');
@@ -538,8 +565,14 @@ test('upstash store sends atomic SET NX and Lua CAS commands with 2-hour TTL', a
   // Roundtrip serialize/deserialize preserves valid room structure.
   const env = await store.get(created.state.code);
   const restored = deserializeRoom(JSON.parse(JSON.stringify(serializeRoom(deserializeRoom(env.data)))));
-  assert.equal(restored.players.length, 2);
+  assert.equal(restored.players.length, 3);
   assert.equal(joined.state.players.length, 2);
+  now += playerTimeoutMs / 2;
+  const refreshed = await instA.handleAsync('state', {}, host);
+  now += playerTimeoutMs / 2;
+  const afterExpiry = await instA.handleAsync('state', { revision: refreshed.revision }, host);
+  assert.equal(afterExpiry.players.length, 1);
+  await assert.rejects(instB.handleAsync('state', {}, { code: host.code, token: joined.token }), { status: 404 });
 });
 
 test('redis:// store speaks RESP2 with AUTH, SET EX NX, GET, and Lua CAS EVAL', async () => {
